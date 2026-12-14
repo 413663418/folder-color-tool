@@ -4,7 +4,8 @@ import sys
 import tkinter as tk
 from pathlib import Path
 
-from folderheat.coloring import Colorizer
+from folderheat.coloring import COLOR_ORDER, Colorizer
+from folderheat.context_menu import register_context_menu, unregister_context_menu
 from folderheat.store import FolderStore
 from folderheat.ui import FolderColorApp
 
@@ -53,6 +54,28 @@ def build_parser():
         action="store_true",
         help="不打开界面，把已着色文件夹失效的图标路径重写为当前图标目录",
     )
+    parser.add_argument(
+        "--quick-color",
+        nargs=2,
+        metavar=("COLOR", "FOLDER"),
+        help="不打开界面，直接把指定文件夹设为某个颜色，例如：--quick-color red D:\\Test",
+    )
+    parser.add_argument(
+        "--quick-clear",
+        nargs=1,
+        metavar="FOLDER",
+        help="不打开界面，直接清除指定文件夹的颜色",
+    )
+    parser.add_argument(
+        "--register-menu",
+        action="store_true",
+        help="把文件夹配色工具注册到文件夹右键菜单",
+    )
+    parser.add_argument(
+        "--unregister-menu",
+        action="store_true",
+        help="从文件夹右键菜单移除文件夹配色工具",
+    )
     return parser
 
 
@@ -66,8 +89,38 @@ def repair_icons(colorizer):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+
+    if args.register_menu:
+        register_context_menu(args.icons)
+        print("右键菜单注册成功。")
+        return 0
+
+    if args.unregister_menu:
+        unregister_context_menu()
+        print("右键菜单已移除。")
+        return 0
+
     store = FolderStore(args.data)
     colorizer = Colorizer(store, args.icons)
+
+    if args.quick_color:
+        color, folder = args.quick_color
+        if color not in COLOR_ORDER:
+            print(f"不支持的颜色：{color}", file=sys.stderr)
+            return 2
+        errors = colorizer.apply([Path(folder)], color)
+        for error in errors:
+            print(error, file=sys.stderr)
+        print(f"上色完成，{len(errors)} 项失败。")
+        return 1 if errors else 0
+
+    if args.quick_clear:
+        folder = args.quick_clear[0]
+        errors = colorizer.clear([Path(folder)])
+        for error in errors:
+            print(error, file=sys.stderr)
+        print(f"清除完成，{len(errors)} 项失败。")
+        return 1 if errors else 0
 
     if args.clear_all:
         errors = colorizer.clear_all()

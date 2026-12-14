@@ -1,9 +1,14 @@
 import io
+import json
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import Mock
 
-from folderheat.__main__ import build_parser, repair_icons
+from folderheat.__main__ import build_parser, main, repair_icons
+from folderheat.coloring import _decode_ini
+from folderheat.paths import canonical_path
 
 
 class CommandLineTests(unittest.TestCase):
@@ -36,6 +41,33 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("1 项失败", output.getvalue())
         self.assertIn("D:\\A：失败", errors.getvalue())
+
+    def test_quick_color_writes_icon_without_gui(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            folder = base / "A"
+            folder.mkdir()
+            output = io.StringIO()
+
+            with redirect_stdout(output):
+                exit_code = main(
+                    [
+                        "--data",
+                        str(base / "store.json"),
+                        "--icons",
+                        str(base / "icons"),
+                        "--quick-color",
+                        "red",
+                        str(folder),
+                    ]
+                )
+
+            self.assertEqual(exit_code, 0)
+            ini = _decode_ini((folder / "desktop.ini").read_bytes())
+            self.assertIn("red.ico", ini)
+            data = json.loads((base / "store.json").read_text(encoding="utf-8"))
+            key = canonical_path(folder)
+            self.assertEqual(data["backups"][key]["color"], "red")
 
 
 if __name__ == "__main__":

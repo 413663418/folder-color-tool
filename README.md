@@ -10,6 +10,7 @@ Windows 下给文件夹换图标颜色的小工具：选中文件夹、点一下
 - **单个 / 批量清除**：可只还原选中的文件夹，也可一次还原全部
 - **精确还原**：着色前记录原始 `desktop.ini` 内容与文件夹属性，清除时逐字节写回；原本没有的则直接删除
 - **图标路径自动修复**：工具移动或改名后，启动时会自动把已着色文件夹的图标路径改到当前图标目录，不覆盖原始备份
+- **右键菜单**：可把「文件夹配色」注册到文件夹右键菜单中，二级菜单里直接选 8 种颜色或清除颜色
 
 ## 使用
 
@@ -29,6 +30,29 @@ python -m folderheat --repair-icons
 ```
 
 也可以通过 `--icons` 指定其他图标目录；`--data` 可指定其他清单文件。命令执行成功时退出码为 `0`，有修复失败项时为 `1`。
+
+## 右键菜单
+
+把工具注册到文件夹右键菜单（只在右键文件夹时出现，不需要管理员权限）：
+
+```powershell
+python -m folderheat --register-menu
+```
+
+移除右键菜单：
+
+```powershell
+python -m folderheat --unregister-menu
+```
+
+注册后，右键任意文件夹会出现「文件夹配色」二级菜单，里面包含 8 种颜色和「清除颜色」。
+
+说明：
+- 推荐用打包版 `dist\文件夹配色工具.exe --register-menu` 注册，这样菜单会直接指向 exe，后续不依赖 Python 环境
+- 源码版注册时会指向 `folderheat_launcher.py`，适合开发调试，但要求本机保留对应 Python 环境
+- Windows 11 的新式右键菜单里，这类静态菜单会出现在「显示更多选项」中
+- 只支持单选文件夹，不支持一次框选多个
+- 打包版和源码版都可以注册；注册时会记录当前程序路径，若以后移动 exe 或项目目录，需要重新注册一次
 
 ## 图标保存位置
 
@@ -53,6 +77,7 @@ IconResource=D:\path\to\icons\red.ico,0
 |---|---|
 | `folderheat/ui.py` | Tkinter 界面：列表、框选、调色板 |
 | `folderheat/coloring.py` | 调色板定义、写入 / 还原文件夹图标、读取与修复图标路径 |
+| `folderheat/context_menu.py` | 注册 / 注销文件夹右键菜单，生成二级菜单结构 |
 | `folderheat/folder_picker.py` | 调用系统 `IFileOpenDialog` 实现原生多选文件夹 |
 | `folderheat/store.py` | JSON 存储文件夹清单与原始图标备份 |
 | `folderheat/__main__.py` | 启动入口，支持 `--clear-all` 清除与 `--repair-icons` 路径修复；GUI 启动时自动修复 |
