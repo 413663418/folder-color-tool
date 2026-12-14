@@ -22,6 +22,9 @@ class UIColoringTests(unittest.TestCase):
         self.folder_b = base / "B"
         self.folder_a.mkdir()
         self.folder_b.mkdir()
+        refresher = patch("folderheat.coloring.refresh_icon_cache")
+        refresher.start()
+        self.addCleanup(refresher.stop)
         self.window = tk.Tk()
         self.window.withdraw()
         self.app = FolderColorApp(self.window, self.store, self.colorizer)

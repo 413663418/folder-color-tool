@@ -2,6 +2,7 @@ import configparser
 import ctypes
 import io
 import os
+import subprocess
 from pathlib import Path
 
 
@@ -23,15 +24,51 @@ def color_label(name):
     return PALETTE.get(name, {}).get("label", "—")
 
 
+SHCNE_UPDATEDIR = 0x00001000
+SHCNE_UPDATEITEM = 0x00002000
+SHCNE_ASSOCCHANGED = 0x08000000
+SHCNF_PATHW = 0x0002
+SHCNF_FLUSH = 0x1000
+
+
 def notify_shell(path=None):
+    """通知资源管理器重读配置并发起图标缓存重建。
+
+    传文件夹路径时，针对 desktop.ini 与目录本身各发一次更新事件；
+    无论是否有具体路径，都补一次全局 SHCNE_ASSOCCHANGED。
+    """
     if os.name != "nt":
         return
-    if path is None:
-        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x1000, None, None)
-    else:
-        ctypes.windll.shell32.SHChangeNotify(
-            0x00002000, 0x0005, ctypes.c_wchar_p(str(path)), None
+    shell32 = ctypes.windll.shell32
+    if path is not None:
+        folder = Path(path)
+        flags = SHCNF_PATHW | SHCNF_FLUSH
+        shell32.SHChangeNotify(
+            SHCNE_UPDATEITEM, flags, ctypes.c_wchar_p(str(folder / "desktop.ini")), None
         )
+        shell32.SHChangeNotify(
+            SHCNE_UPDATEDIR, flags, ctypes.c_wchar_p(str(folder)), None
+        )
+    shell32.SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, None, None)
+
+
+def refresh_icon_cache():
+    """调用系统自带的 ie4uinit.exe 重建图标缓存，让新图标尽快显示。"""
+    if os.name != "nt":
+        return
+    tool = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "ie4uinit.exe"
+    if not tool.exists():
+        return
+    try:
+        subprocess.run(
+            [str(tool), "-show"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _get_attributes(path):
@@ -116,12 +153,14 @@ class Colorizer:
             raise ValueError(f"不支持的颜色：{color}")
         icons = ensure_icons(self.icon_directory)
         errors = []
+        applied = 0
         for folder in folders:
             folder = Path(folder)
             had_backup = self.store.backup(folder) is not None
             try:
                 self._apply_one(folder, icons[color], color)
                 notify_shell(str(folder))
+                applied += 1
             except (OSError, configparser.Error) as error:
                 errors.append(f"{folder}：{error}")
                 # 首次着色失败时不留下「有备份、却没上色」的半条记录
@@ -130,6 +169,8 @@ class Colorizer:
                     if record is not None and record["color"] is None:
                         self.store.delete_backup(folder)
         notify_shell()
+        if applied:
+            refresh_icon_cache()
         return errors
 
     def _apply_one(self, folder, icon_path, color):
@@ -172,6 +213,7 @@ class Colorizer:
 
     def clear(self, folders):
         errors = []
+        cleared = 0
         for folder in folders:
             record = self.store.backup(folder)
             if record is None:
@@ -179,21 +221,28 @@ class Colorizer:
             try:
                 self._restore(Path(folder), record)
                 notify_shell(str(folder))
+                cleared += 1
             except OSError as error:
                 errors.append(f"{folder}：{error}")
         notify_shell()
+        if cleared:
+            refresh_icon_cache()
         return errors
 
     def clear_all(self):
         errors = []
+        cleared = 0
         for record in self.store.list_backups():
             folder = Path(record["display_path"])
             try:
                 self._restore(folder, record)
                 notify_shell(str(folder))
+                cleared += 1
             except OSError as error:
                 errors.append(f"{folder}：{error}")
         notify_shell()
+        if cleared:
+            refresh_icon_cache()
         return errors
 
     def repair_icon_paths(self):
@@ -224,6 +273,7 @@ class Colorizer:
                 errors.append(f"{folder}：{error}")
         if repaired:
             notify_shell()
+            refresh_icon_cache()
         return repaired, errors
 
     def _restore(self, folder, record):

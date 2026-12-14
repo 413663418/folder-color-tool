@@ -75,12 +75,14 @@ IconResource=D:\path\to\icons\red.ico,0
 
 程序生成一组彩色文件夹图标，把 `IconResource` 指向对应图标，并将文件夹标记为只读、给 `desktop.ini` 设置隐藏与系统属性，使资源管理器读取该配置。清除时按备份恢复原状。
 
+写入后会针对 `desktop.ini` 与文件夹发出 Shell 更新通知，并调用系统自带的 `ie4uinit.exe -show` 重建图标缓存。若某个已打开的资源管理器窗口仍显示旧图标，按 `F5`，或在任务管理器里重启「Windows 资源管理器」；`desktop.ini` 与清单记录可用来确认颜色其实已经写入。
+
 ## 代码结构
 
 | 文件 | 作用 |
 |---|---|
 | `folderheat/ui.py` | Tkinter 界面：列表、框选、调色板 |
-| `folderheat/coloring.py` | 调色板定义、写入 / 还原文件夹图标、读取与修复图标路径 |
+| `folderheat/coloring.py` | 调色板定义、写入 / 还原文件夹图标、读取与修复图标路径、Shell 通知与图标缓存刷新 |
 | `folderheat/context_menu.py` | 注册 / 注销文件夹右键菜单，生成二级菜单结构 |
 | `folderheat/folder_picker.py` | 调用系统 `IFileOpenDialog` 实现原生多选文件夹 |
 | `folderheat/store.py` | JSON 存储文件夹清单与原始图标备份 |
