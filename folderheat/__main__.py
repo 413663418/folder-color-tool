@@ -79,6 +79,23 @@ def build_parser():
     return parser
 
 
+def show_error_dialog(message):
+    """打包成无控制台窗口时，用系统弹窗把错误显示给用户。"""
+    if os.name != "nt":
+        return
+    import ctypes
+
+    ctypes.windll.user32.MessageBoxW(0, message, "文件夹配色工具", 0x10)
+
+
+def report_errors(errors):
+    """输出错误；右键菜单调用的无控制台程序额外弹窗，避免静默失败。"""
+    for error in errors:
+        print(error, file=sys.stderr)
+    if errors and getattr(sys, "frozen", False):
+        show_error_dialog("\n".join(errors))
+
+
 def repair_icons(colorizer):
     repaired, errors = colorizer.repair_icon_paths()
     for error in errors:
@@ -109,16 +126,14 @@ def main(argv=None):
             print(f"不支持的颜色：{color}", file=sys.stderr)
             return 2
         errors = colorizer.apply([Path(folder)], color)
-        for error in errors:
-            print(error, file=sys.stderr)
+        report_errors(errors)
         print(f"上色完成，{len(errors)} 项失败。")
         return 1 if errors else 0
 
     if args.quick_clear:
         folder = args.quick_clear[0]
         errors = colorizer.clear([Path(folder)])
-        for error in errors:
-            print(error, file=sys.stderr)
+        report_errors(errors)
         print(f"清除完成，{len(errors)} 项失败。")
         return 1 if errors else 0
 

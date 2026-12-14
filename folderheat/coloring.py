@@ -117,11 +117,18 @@ class Colorizer:
         icons = ensure_icons(self.icon_directory)
         errors = []
         for folder in folders:
+            folder = Path(folder)
+            had_backup = self.store.backup(folder) is not None
             try:
-                self._apply_one(Path(folder), icons[color], color)
+                self._apply_one(folder, icons[color], color)
                 notify_shell(str(folder))
             except (OSError, configparser.Error) as error:
                 errors.append(f"{folder}：{error}")
+                # 首次着色失败时不留下「有备份、却没上色」的半条记录
+                if not had_backup:
+                    record = self.store.backup(folder)
+                    if record is not None and record["color"] is None:
+                        self.store.delete_backup(folder)
         notify_shell()
         return errors
 

@@ -1,12 +1,13 @@
 import io
 import json
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from folderheat.__main__ import build_parser, main, repair_icons
+from folderheat.__main__ import build_parser, main, repair_icons, report_errors
 from folderheat.coloring import _decode_ini
 from folderheat.paths import canonical_path
 
@@ -68,6 +69,43 @@ class CommandLineTests(unittest.TestCase):
             data = json.loads((base / "store.json").read_text(encoding="utf-8"))
             key = canonical_path(folder)
             self.assertEqual(data["backups"][key]["color"], "red")
+
+    def test_report_errors_only_pops_dialog_in_frozen_build(self):
+        errors = io.StringIO()
+        with patch("folderheat.__main__.show_error_dialog") as dialog:
+            with redirect_stderr(errors):
+                report_errors(["D:\\A：拒绝访问"])
+            dialog.assert_not_called()
+
+            with patch.object(sys, "frozen", True, create=True):
+                with redirect_stderr(errors):
+                    report_errors(["D:\\A：拒绝访问"])
+                    report_errors([])
+        dialog.assert_called_once_with("D:\\A：拒绝访问")
+        self.assertIn("拒绝访问", errors.getvalue())
+
+    def test_quick_color_reports_failure_in_frozen_build(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            with patch("folderheat.__main__.show_error_dialog") as dialog:
+                with patch.object(sys, "frozen", True, create=True):
+                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        exit_code = main(
+                            [
+                                "--data",
+                                str(base / "store.json"),
+                                "--icons",
+                                str(base / "icons"),
+                                "--quick-color",
+                                "red",
+                                str(base / "Missing"),
+                            ]
+                        )
+
+            self.assertEqual(exit_code, 1)
+            dialog.assert_called_once()
+            self.assertIn("文件夹不存在", dialog.call_args[0][0])
+            self.assertFalse((base / "store.json").exists())
 
 
 if __name__ == "__main__":

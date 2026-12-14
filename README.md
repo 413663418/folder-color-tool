@@ -55,6 +55,8 @@ python -m folderheat --unregister-menu
 - 只支持单选文件夹，不支持一次框选多个
 - 打包版和源码版都可以注册；注册时会记录当前程序路径，若以后移动 exe 或项目目录，需要重新注册一次
 - 若资源管理器仍显示旧菜单，可重新运行 `--register-menu`，或重启资源管理器刷新菜单缓存
+- **受保护目录无法上色**：若文件夹的 ACL 只给普通用户「读取和执行」（例如某些程序安装目录），程序无法写入 `desktop.ini`。打包版会弹窗显示具体错误，且不会在清单里留下半条备份记录；需要给这类目录上色时，请以管理员身份运行图形界面版
+- 右键菜单由资源管理器以普通权限启动，即使当前账户属于管理员组也不会自动提权
 
 ## 图标保存位置
 
@@ -82,7 +84,7 @@ IconResource=D:\path\to\icons\red.ico,0
 | `folderheat/context_menu.py` | 注册 / 注销文件夹右键菜单，生成二级菜单结构 |
 | `folderheat/folder_picker.py` | 调用系统 `IFileOpenDialog` 实现原生多选文件夹 |
 | `folderheat/store.py` | JSON 存储文件夹清单与原始图标备份 |
-| `folderheat/__main__.py` | 启动入口，支持 `--clear-all` 清除与 `--repair-icons` 路径修复；GUI 启动时自动修复 |
+| `folderheat/__main__.py` | 启动入口，支持 `--clear-all`、`--repair-icons`、菜单注册与 `--quick-color` / `--quick-clear`；无控制台版失败时弹窗报错 |
 
 ## 测试
 

@@ -130,6 +130,22 @@ class ColorizerTests(unittest.TestCase):
             original_attributes,
         )
 
+    def test_apply_drops_new_backup_when_write_fails(self):
+        with patch("folderheat.coloring._set_attributes", side_effect=OSError("denied")):
+            errors = self.colorizer.apply([self.folder_a], "red")
+
+        self.assertEqual(len(errors), 1)
+        self.assertIsNone(self.store.backup(self.folder_a))
+
+    def test_apply_keeps_existing_backup_when_write_fails(self):
+        self.colorizer.apply([self.folder_a], "red")
+
+        with patch("folderheat.coloring._set_attributes", side_effect=OSError("denied")):
+            errors = self.colorizer.apply([self.folder_a], "blue")
+
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(self.store.color_of(self.folder_a), "red")
+
     def test_read_icon_resource_returns_none_when_unreadable(self):
         with patch.object(Path, "read_bytes", side_effect=PermissionError("denied")):
             self.assertIsNone(read_icon_resource(self.folder_a))
