@@ -3,7 +3,7 @@ import sys
 import winreg
 from pathlib import Path
 
-from .coloring import COLOR_ORDER, color_label, ensure_icons
+from .coloring import COLOR_ORDER, color_label, ensure_icons, notify_shell
 
 
 MENU_KEY = r"Software\Classes\Directory\shell\FolderHeat"
@@ -79,28 +79,35 @@ def register_context_menu(icon_directory):
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, MENU_KEY) as menu_key:
         winreg.SetValueEx(menu_key, "MUIVerb", 0, winreg.REG_SZ, MENU_TITLE)
         winreg.SetValueEx(menu_key, "Icon", 0, winreg.REG_SZ, str(icons["blue"]))
-        with winreg.CreateKey(menu_key, "ExtendedSubCommandsKey") as extended_key:
-            with winreg.CreateKey(extended_key, "shell") as shell_key:
-                for item in menu_structure(prefix):
-                    with winreg.CreateKey(shell_key, item["name"]) as item_key:
+        # 空字符串让资源管理器从本键的 shell 子键读取子命令；
+        # 这比 ExtendedSubCommandsKey 在 Windows 11 下可靠，也不需要 HKLM 权限。
+        winreg.SetValueEx(menu_key, "SubCommands", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(menu_key, "shell") as shell_key:
+            for item in menu_structure(prefix):
+                with winreg.CreateKey(shell_key, item["name"]) as item_key:
+                    winreg.SetValueEx(
+                        item_key, None, 0, winreg.REG_SZ, item["label"]
+                    )
+                    winreg.SetValueEx(
+                        item_key, "MUIVerb", 0, winreg.REG_SZ, item["label"]
+                    )
+                    icon_name = "gray" if item["name"] == "clear" else item["name"]
+                    winreg.SetValueEx(
+                        item_key, "Icon", 0, winreg.REG_SZ, str(icons[icon_name])
+                    )
+                    with winreg.CreateKey(item_key, "command") as command_key:
                         winreg.SetValueEx(
-                            item_key, "MUIVerb", 0, winreg.REG_SZ, item["label"]
+                            command_key,
+                            None,
+                            0,
+                            winreg.REG_SZ,
+                            item["command"],
                         )
-                        icon_name = "gray" if item["name"] == "clear" else item["name"]
-                        winreg.SetValueEx(
-                            item_key, "Icon", 0, winreg.REG_SZ, str(icons[icon_name])
-                        )
-                        with winreg.CreateKey(item_key, "command") as command_key:
-                            winreg.SetValueEx(
-                                command_key,
-                                None,
-                                0,
-                                winreg.REG_SZ,
-                                item["command"],
-                            )
+    notify_shell()
     return menu_structure(prefix)
 
 
 def unregister_context_menu():
     """移除文件夹右键菜单，不保留任何残留项。"""
     _delete_tree(winreg.HKEY_CURRENT_USER, MENU_KEY)
+    notify_shell()
