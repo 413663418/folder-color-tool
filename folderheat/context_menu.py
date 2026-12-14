@@ -6,7 +6,9 @@ from pathlib import Path
 from .coloring import COLOR_ORDER, color_label, ensure_icons, notify_shell
 
 
-MENU_KEY = r"Software\Classes\Directory\shell\FolderHeat"
+SHELL_ROOT = r"Software\Classes\Directory\shell"
+VERB_PREFIX = "FolderHeat"
+LEGACY_MENU_KEY = SHELL_ROOT + r"\FolderHeat"  # 旧版伪级联结构，注册时清理
 MENU_TITLE = "文件夹配色"
 CLEAR_LABEL = "清除颜色"
 
@@ -34,21 +36,34 @@ def _build_command(prefix, action, color=None):
     return subprocess.list2cmdline(arguments) + ' "%1"'
 
 
+def verb_key(name):
+    """返回某个菜单项在注册表中的完整键路径。"""
+    return f"{SHELL_ROOT}\\{VERB_PREFIX}{name.capitalize()}"
+
+
 def menu_structure(prefix):
-    """返回右键菜单的静态结构，便于测试和注册表写入共用。"""
+    """返回右键菜单的静态结构，便于测试和注册表写入共用。
+
+    采用平铺的顶层静态谓词：每个颜色都是独立的 Directory\\shell 子项，
+    自带 command，资源管理器会把 %1 准确替换成右键的那个文件夹。
+    """
     items = []
     for color in COLOR_ORDER:
         items.append(
             {
                 "name": color,
+                "verb": VERB_PREFIX + color.capitalize(),
                 "label": color_label(color),
+                "title": f"{MENU_TITLE} · {color_label(color)}",
                 "command": _build_command(prefix, "quick-color", color),
             }
         )
     items.append(
         {
             "name": "clear",
+            "verb": VERB_PREFIX + "Clear",
             "label": CLEAR_LABEL,
+            "title": f"{MENU_TITLE} · {CLEAR_LABEL}",
             "command": _build_command(prefix, "quick-clear"),
         }
     )
@@ -70,44 +85,31 @@ def _delete_tree(root, path):
     winreg.DeleteKey(root, path)
 
 
+def _remove_all():
+    """清掉旧级联结构与所有平铺项。"""
+    _delete_tree(winreg.HKEY_CURRENT_USER, LEGACY_MENU_KEY)
+    for item in menu_structure([]):
+        _delete_tree(winreg.HKEY_CURRENT_USER, verb_key(item["name"]))
+
+
 def register_context_menu(icon_directory):
     """把文件夹配色工具注册到文件夹右键菜单，不需要管理员权限。"""
     icons = ensure_icons(icon_directory)
     prefix = _command_prefix()
-    _delete_tree(winreg.HKEY_CURRENT_USER, MENU_KEY)
+    _remove_all()
 
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, MENU_KEY) as menu_key:
-        winreg.SetValueEx(menu_key, "MUIVerb", 0, winreg.REG_SZ, MENU_TITLE)
-        winreg.SetValueEx(menu_key, "Icon", 0, winreg.REG_SZ, str(icons["blue"]))
-        # 空字符串让资源管理器从本键的 shell 子键读取子命令；
-        # 这比 ExtendedSubCommandsKey 在 Windows 11 下可靠，也不需要 HKLM 权限。
-        winreg.SetValueEx(menu_key, "SubCommands", 0, winreg.REG_SZ, "")
-        with winreg.CreateKey(menu_key, "shell") as shell_key:
-            for item in menu_structure(prefix):
-                with winreg.CreateKey(shell_key, item["name"]) as item_key:
-                    winreg.SetValueEx(
-                        item_key, None, 0, winreg.REG_SZ, item["label"]
-                    )
-                    winreg.SetValueEx(
-                        item_key, "MUIVerb", 0, winreg.REG_SZ, item["label"]
-                    )
-                    icon_name = "gray" if item["name"] == "clear" else item["name"]
-                    winreg.SetValueEx(
-                        item_key, "Icon", 0, winreg.REG_SZ, str(icons[icon_name])
-                    )
-                    with winreg.CreateKey(item_key, "command") as command_key:
-                        winreg.SetValueEx(
-                            command_key,
-                            None,
-                            0,
-                            winreg.REG_SZ,
-                            item["command"],
-                        )
+    for item in menu_structure(prefix):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, verb_key(item["name"])) as key:
+            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, item["title"])
+            icon_name = "gray" if item["name"] == "clear" else item["name"]
+            winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, str(icons[icon_name]))
+            with winreg.CreateKey(key, "command") as command_key:
+                winreg.SetValueEx(command_key, None, 0, winreg.REG_SZ, item["command"])
     notify_shell()
     return menu_structure(prefix)
 
 
 def unregister_context_menu():
     """移除文件夹右键菜单，不保留任何残留项。"""
-    _delete_tree(winreg.HKEY_CURRENT_USER, MENU_KEY)
+    _remove_all()
     notify_shell()

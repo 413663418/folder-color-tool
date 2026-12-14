@@ -1,7 +1,16 @@
 import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from folderheat.coloring import COLOR_ORDER
-from folderheat.context_menu import CLEAR_LABEL, MENU_TITLE, menu_structure
+from folderheat.context_menu import (
+    CLEAR_LABEL,
+    MENU_TITLE,
+    VERB_PREFIX,
+    menu_structure,
+    register_context_menu,
+    verb_key,
+)
 
 
 class ContextMenuTests(unittest.TestCase):
@@ -38,6 +47,40 @@ class ContextMenuTests(unittest.TestCase):
         clear = menu_structure(prefix)[-1]
 
         self.assertIn("--quick-clear", clear["command"])
+
+    def test_flat_verbs_are_unique_and_live_under_directory_shell(self):
+        prefix = ["python", "-m", "folderheat"]
+
+        items = menu_structure(prefix)
+
+        verbs = [item["verb"] for item in items]
+        self.assertEqual(len(set(verbs)), 9)
+        for item in items:
+            self.assertTrue(item["verb"].startswith(VERB_PREFIX))
+            self.assertEqual(verb_key(item["name"]).split("\\")[-1], item["verb"])
+            self.assertTrue(
+                verb_key(item["name"]).startswith(r"Software\Classes\Directory\shell")
+            )
+            self.assertIn('"%1"', item["command"])
+            self.assertTrue(item["title"].startswith(MENU_TITLE))
+
+    def test_register_creates_one_command_per_flat_verb(self):
+        icons = {color: Path(color + ".ico") for color in COLOR_ORDER}
+        with patch("folderheat.context_menu._remove_all") as remove, patch(
+            "folderheat.context_menu.ensure_icons", return_value=icons
+        ), patch("folderheat.context_menu.winreg.CreateKey") as create, patch(
+            "folderheat.context_menu.winreg.SetValueEx"
+        ) as set_value, patch("folderheat.context_menu.notify_shell"):
+            key = MagicMock()
+            create.return_value.__enter__.return_value = key
+            items = register_context_menu(Path("icons"))
+
+        remove.assert_called_once()
+        self.assertEqual(len(items), 9)
+        # 9 个顶层谓词键 + 9 个 command 子键
+        self.assertEqual(create.call_count, 18)
+        # 每个谓词写入 MUIVerb 与 Icon，每个 command 写入默认值
+        self.assertEqual(set_value.call_count, 27)
 
 
 if __name__ == "__main__":
