@@ -1,4 +1,5 @@
 import argparse
+import os
 import sys
 import tkinter as tk
 from pathlib import Path
@@ -15,6 +16,19 @@ else:
     PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
+def default_icons_directory():
+    """图标目录放在不随项目移动的位置。
+
+    desktop.ini 里写入的是图标绝对路径，工具目录一旦移动或改名，
+    已着色文件夹的图标就会集体失效，所以图标不跟随项目目录。
+    """
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA")
+        if base:
+            return Path(base) / "FolderHeat" / "icons"
+    return PROJECT_ROOT / "data" / "icons"
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="文件夹配色工具")
     parser.add_argument(
@@ -26,15 +40,28 @@ def build_parser():
     parser.add_argument(
         "--icons",
         type=Path,
-        default=PROJECT_ROOT / "data" / "icons",
-        help="生成的颜色图标目录",
+        default=default_icons_directory(),
+        help="生成的颜色图标目录（默认在 %%LOCALAPPDATA%%\\FolderHeat\\icons）",
     )
     parser.add_argument(
         "--clear-all",
         action="store_true",
         help="不打开界面，直接清除所有已着色文件夹的颜色",
     )
+    parser.add_argument(
+        "--repair-icons",
+        action="store_true",
+        help="不打开界面，把已着色文件夹失效的图标路径重写为当前图标目录",
+    )
     return parser
+
+
+def repair_icons(colorizer):
+    repaired, errors = colorizer.repair_icon_paths()
+    for error in errors:
+        print(error, file=sys.stderr)
+    print(f"图标路径修正完成：修正 {repaired} 个，{len(errors)} 项失败。")
+    return 1 if errors else 0
 
 
 def main(argv=None):
@@ -49,8 +76,18 @@ def main(argv=None):
         print(f"清除完成，{len(errors)} 项失败。")
         return 1 if errors else 0
 
+    if args.repair_icons:
+        return repair_icons(colorizer)
+
+    # 工具目录移动后图标会失效，每次启动时静默修正
+    repaired, errors = colorizer.repair_icon_paths()
+
     window = tk.Tk()
-    FolderColorApp(window, store, colorizer).run()
+    app = FolderColorApp(window, store, colorizer)
+    if repaired or errors:
+        message = f"已自动修正 {repaired} 个文件夹的图标路径"
+        app.status.set(f"{message}，{len(errors)} 项失败。" if errors else f"{message}。")
+    app.run()
     return 0
 
 

@@ -16,3 +16,6 @@ desktop.ini
 
 # 本机快捷方式
 *.lnk
+
+# WorkBuddy 本地会话数据
+.workbuddy/

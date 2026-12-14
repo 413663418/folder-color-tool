@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from folderheat.coloring import Colorizer, _decode_ini
+from folderheat.coloring import Colorizer, _decode_ini, read_icon_resource
 from folderheat.store import FolderStore
 
 
@@ -129,6 +129,34 @@ class ColorizerTests(unittest.TestCase):
             ctypes.windll.kernel32.GetFileAttributesW(str(self.folder_a)),
             original_attributes,
         )
+
+    def test_read_icon_resource_returns_none_when_unreadable(self):
+        with patch.object(Path, "read_bytes", side_effect=PermissionError("denied")):
+            self.assertIsNone(read_icon_resource(self.folder_a))
+
+    def test_repair_icon_paths_rewrites_stale_path_after_move(self):
+        ini = self.folder_a / "desktop.ini"
+        original = b"[.ShellClassInfo]\r\nInfoTip=Keep me\r\n"
+        ini.write_bytes(original)
+        self.colorizer.apply([self.folder_a], "red")
+
+        # 模拟工具目录移动：换一个图标目录重新构造 Colorizer
+        moved = Colorizer(self.store, Path(self.temp.name) / "moved-icons")
+        with patch("folderheat.coloring.notify_shell"):
+            repaired, errors = moved.repair_icon_paths()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(repaired, 1)
+        self.assertIn("moved-icons", read_icon_resource(self.folder_a))
+        self.assertIn("InfoTip=Keep me", self._ini_text(self.folder_a))
+        self.assertEqual(self.store.backup(self.folder_a)["ini_content"], original)
+
+    def test_repair_icon_paths_skips_folders_already_pointing_to_current_icons(self):
+        self.colorizer.apply([self.folder_a], "red")
+
+        repaired, errors = self.colorizer.repair_icon_paths()
+
+        self.assertEqual((repaired, errors), (0, []))
 
     def test_windows_reads_icon_setting(self):
         with patch("folderheat.coloring.notify_shell"):

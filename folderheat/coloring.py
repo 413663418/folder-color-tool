@@ -61,6 +61,20 @@ def _decode_ini(content):
     return content.decode("utf-8", errors="replace")
 
 
+def read_icon_resource(folder):
+    """读取 desktop.ini 当前的 IconResource 值；文件不存在或无法解析时返回 None。"""
+    ini_path = Path(folder) / "desktop.ini"
+    if not ini_path.exists():
+        return None
+    parser = configparser.RawConfigParser()
+    parser.optionxform = str
+    try:
+        parser.read_string(_decode_ini(ini_path.read_bytes()))
+    except (OSError, configparser.Error):
+        return None
+    return parser.get(".ShellClassInfo", "IconResource", fallback=None)
+
+
 def ensure_icons(directory):
     from PIL import Image, ImageDraw
 
@@ -174,6 +188,36 @@ class Colorizer:
                 errors.append(f"{folder}：{error}")
         notify_shell()
         return errors
+
+    def repair_icon_paths(self):
+        """把已着色文件夹的 IconResource 重写为当前图标目录。
+
+        desktop.ini 里记录的是图标绝对路径，工具目录一旦移动或改名，
+        已着色文件夹的图标就会集体失效。重新 apply 会沿用已有备份，
+        因此不会覆盖首次着色时记录的原始状态。返回 (修正数, 错误列表)。
+        """
+        icons = ensure_icons(self.icon_directory)
+        expected = {color: f"{icons[color].resolve()},0" for color in PALETTE}
+        errors = []
+        repaired = 0
+        for record in self.store.list_backups():
+            color = record.get("color")
+            if color not in PALETTE:
+                continue
+            folder = Path(record["display_path"])
+            if not folder.is_dir():
+                continue
+            if read_icon_resource(folder) == expected[color]:
+                continue
+            try:
+                self._apply_one(folder, icons[color], color)
+                notify_shell(str(folder))
+                repaired += 1
+            except (OSError, configparser.Error) as error:
+                errors.append(f"{folder}：{error}")
+        if repaired:
+            notify_shell()
+        return repaired, errors
 
     def _restore(self, folder, record):
         if not folder.is_dir():
