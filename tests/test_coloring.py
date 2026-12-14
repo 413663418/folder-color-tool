@@ -32,9 +32,6 @@ class ColorizerTests(unittest.TestCase):
         self.folder_b = base / "B"
         self.folder_a.mkdir()
         self.folder_b.mkdir()
-        refresher = patch("folderheat.coloring.refresh_icon_cache")
-        refresher.start()
-        self.addCleanup(refresher.stop)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -147,21 +144,27 @@ class ColorizerTests(unittest.TestCase):
         with patch("folderheat.coloring.ctypes.windll.shell32.SHChangeNotify") as notify:
             notify_shell(self.folder_a)
 
-        self.assertEqual(notify.call_count, 3)
+        self.assertEqual(notify.call_count, 5)
         events = [call.args[0] for call in notify.call_args_list]
-        self.assertEqual(events, [SHCNE_UPDATEITEM, SHCNE_UPDATEDIR, SHCNE_ASSOCCHANGED])
+        self.assertEqual(
+            events,
+            [
+                SHCNE_UPDATEITEM,
+                SHCNE_UPDATEITEM,
+                SHCNE_UPDATEDIR,
+                SHCNE_UPDATEDIR,
+                SHCNE_ASSOCCHANGED,
+            ],
+        )
         self.assertEqual(notify.call_args_list[0].args[1], SHCNF_PATHW | SHCNF_FLUSH)
         self.assertIn("desktop.ini", notify.call_args_list[0].args[2].value)
 
-    def test_apply_refreshes_icon_cache_only_on_success(self):
-        with patch("folderheat.coloring.refresh_icon_cache") as refresh:
-            self.colorizer.apply([self.folder_a], "red")
-            self.assertEqual(refresh.call_count, 1)
-            refresh.reset_mock()
+    def test_apply_updates_folder_timestamp_to_invalidate_icon_cache(self):
+        before = self.folder_a.stat().st_mtime
 
-            with patch("folderheat.coloring._set_attributes", side_effect=OSError("denied")):
-                self.colorizer.apply([self.folder_b], "blue")
-            refresh.assert_not_called()
+        self.colorizer.apply([self.folder_a], "red")
+
+        self.assertGreater(self.folder_a.stat().st_mtime, before)
 
     def test_apply_drops_new_backup_when_write_fails(self):
         with patch("folderheat.coloring._set_attributes", side_effect=OSError("denied")):

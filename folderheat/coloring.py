@@ -2,7 +2,6 @@ import configparser
 import ctypes
 import io
 import os
-import subprocess
 from pathlib import Path
 
 
@@ -43,32 +42,21 @@ def notify_shell(path=None):
     if path is not None:
         folder = Path(path)
         flags = SHCNF_PATHW | SHCNF_FLUSH
+        # 目录本身、目录的 desktop.ini、以及父目录各通知一次，
+        # 只通知 desktop.ini 时已打开的资源管理器窗口往往不会重画图标
         shell32.SHChangeNotify(
             SHCNE_UPDATEITEM, flags, ctypes.c_wchar_p(str(folder / "desktop.ini")), None
         )
         shell32.SHChangeNotify(
+            SHCNE_UPDATEITEM, flags, ctypes.c_wchar_p(str(folder)), None
+        )
+        shell32.SHChangeNotify(
             SHCNE_UPDATEDIR, flags, ctypes.c_wchar_p(str(folder)), None
         )
-    shell32.SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, None, None)
-
-
-def refresh_icon_cache():
-    """调用系统自带的 ie4uinit.exe 重建图标缓存，让新图标尽快显示。"""
-    if os.name != "nt":
-        return
-    tool = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "ie4uinit.exe"
-    if not tool.exists():
-        return
-    try:
-        subprocess.run(
-            [str(tool), "-show"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        shell32.SHChangeNotify(
+            SHCNE_UPDATEDIR, flags, ctypes.c_wchar_p(str(folder.parent)), None
         )
-    except (OSError, subprocess.SubprocessError):
-        pass
+    shell32.SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, None, None)
 
 
 def _get_attributes(path):
@@ -169,8 +157,6 @@ class Colorizer:
                     if record is not None and record["color"] is None:
                         self.store.delete_backup(folder)
         notify_shell()
-        if applied:
-            refresh_icon_cache()
         return errors
 
     def _apply_one(self, folder, icon_path, color):
@@ -207,8 +193,15 @@ class Colorizer:
         if ini_existed:
             _set_attributes(ini_path, (_get_attributes(ini_path) or 0) & ~0x7)
         ini_path.write_text(output.getvalue(), encoding="utf-16")
-        _set_attributes(folder, (_get_attributes(folder) or 0) | 0x1)
+        # 先清掉只读再设回：属性变化会强制资源管理器重新读取文件夹配置，
+        # 否则已经打开的窗口会一直显示旧图标（换色不生效的根因）
+        attributes = _get_attributes(folder) or 0
+        _set_attributes(folder, attributes & ~0x1)
+        _set_attributes(folder, attributes | 0x1)
         _set_attributes(ini_path, 0x2 | 0x4 | 0x20)
+        # 资源管理器的文件夹图标缓存按目录时间戳判断是否失效，
+        # 只改 desktop.ini 内容时它不会重画图标，这里刷新目录时间强制失效
+        os.utime(folder, None)
         self.store.set_color(folder, color)
 
     def clear(self, folders):
@@ -225,8 +218,6 @@ class Colorizer:
             except OSError as error:
                 errors.append(f"{folder}：{error}")
         notify_shell()
-        if cleared:
-            refresh_icon_cache()
         return errors
 
     def clear_all(self):
@@ -241,8 +232,6 @@ class Colorizer:
             except OSError as error:
                 errors.append(f"{folder}：{error}")
         notify_shell()
-        if cleared:
-            refresh_icon_cache()
         return errors
 
     def repair_icon_paths(self):
@@ -273,7 +262,6 @@ class Colorizer:
                 errors.append(f"{folder}：{error}")
         if repaired:
             notify_shell()
-            refresh_icon_cache()
         return repaired, errors
 
     def _restore(self, folder, record):
@@ -289,5 +277,9 @@ class Colorizer:
         elif ini_path.exists():
             _set_attributes(ini_path, (_get_attributes(ini_path) or 0) & ~0x7)
             ini_path.unlink()
-        _set_attributes(folder, record["folder_attributes"])
+        if record["folder_attributes"] is not None:
+            current = _get_attributes(folder) or 0
+            _set_attributes(folder, current ^ 0x1)
+            _set_attributes(folder, record["folder_attributes"])
+        os.utime(folder, None)
         self.store.delete_backup(folder)
