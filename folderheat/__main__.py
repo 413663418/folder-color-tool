@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 
 from folderheat.coloring import COLOR_ORDER, Colorizer
@@ -96,6 +97,23 @@ def report_errors(errors):
         show_error_dialog("\n".join(errors))
 
 
+def log_menu_run(argv, errors):
+    """记录右键菜单每次调用的参数与结果，便于排查「点了没反应」。"""
+    if os.name != "nt":
+        return
+    base = os.environ.get("LOCALAPPDATA")
+    if not base:
+        return
+    try:
+        directory = Path(base) / "FolderHeat"
+        directory.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        lines = [stamp, "argv=" + " ".join(argv), "errors=" + str(errors)]
+        (directory / "menu-last.log").write_text("\n".join(lines), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def repair_icons(colorizer):
     repaired, errors = colorizer.repair_icon_paths()
     for error in errors:
@@ -126,6 +144,7 @@ def main(argv=None):
             print(f"不支持的颜色：{color}", file=sys.stderr)
             return 2
         errors = colorizer.apply([Path(folder)], color)
+        log_menu_run(sys.argv[1:], errors)
         report_errors(errors)
         print(f"上色完成，{len(errors)} 项失败。")
         return 1 if errors else 0
@@ -133,6 +152,7 @@ def main(argv=None):
     if args.quick_clear:
         folder = args.quick_clear[0]
         errors = colorizer.clear([Path(folder)])
+        log_menu_run(sys.argv[1:], errors)
         report_errors(errors)
         print(f"清除完成，{len(errors)} 项失败。")
         return 1 if errors else 0

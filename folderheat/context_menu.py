@@ -1,4 +1,3 @@
-import subprocess
 import sys
 import winreg
 from pathlib import Path
@@ -7,46 +6,35 @@ from .coloring import COLOR_ORDER, color_label, ensure_icons, notify_shell
 
 
 SHELL_ROOT = r"Software\Classes\Directory\shell"
+PARENT_KEY = SHELL_ROOT + r"\FolderHeat"
+MENU_CLASS = "FolderHeat.Menu"
+MENU_CLASS_ROOT = r"Software\Classes" + "\\" + MENU_CLASS
 VERB_PREFIX = "FolderHeat"
-LEGACY_MENU_KEY = SHELL_ROOT + r"\FolderHeat"  # 旧版伪级联结构，注册时清理
 MENU_TITLE = "文件夹配色"
 CLEAR_LABEL = "清除颜色"
 
 
-def _command_prefix():
-    """根据运行方式生成命令前缀。
-
-    打包后直接调用 exe；源码运行时通过根目录的 folderheat_launcher.py 启动，
-    这样右键菜单在工作目录任意的情况下也能正常运行。
-    """
+def _launcher_prefix():
+    """生成命令前缀；打包后直接调用 exe，源码运行时经由启动脚本。"""
     if getattr(sys, "frozen", False):
-        return [sys.executable]
+        return f'"{Path(sys.executable)}"'
     launcher = Path(__file__).resolve().parents[1] / "folderheat_launcher.py"
-    return [sys.executable, str(launcher)]
+    return f'"{Path(sys.executable)}" "{launcher}"'
 
 
-def _build_command(prefix, action, color=None):
-    """生成注册表里的 command 值，末尾的 %1 由资源管理器替换成文件夹路径。"""
+def _build_command(action, color=None):
+    """子菜单命令，末尾的 %1 由资源管理器替换成右键选中的文件夹。"""
     if action == "quick-color":
-        arguments = prefix + ["--quick-color", color]
+        arguments = f"--quick-color {color}"
     elif action == "quick-clear":
-        arguments = prefix + ["--quick-clear"]
+        arguments = "--quick-clear"
     else:
         raise ValueError(f"不支持的动作：{action}")
-    return subprocess.list2cmdline(arguments) + ' "%1"'
+    return f'{_launcher_prefix()} {arguments} "%1"'
 
 
-def verb_key(name):
-    """返回某个菜单项在注册表中的完整键路径。"""
-    return f"{SHELL_ROOT}\\{VERB_PREFIX}{name.capitalize()}"
-
-
-def menu_structure(prefix):
-    """返回右键菜单的静态结构，便于测试和注册表写入共用。
-
-    采用平铺的顶层静态谓词：每个颜色都是独立的 Directory\\shell 子项，
-    自带 command，资源管理器会把 %1 准确替换成右键的那个文件夹。
-    """
+def menu_structure():
+    """二级菜单结构：8 种颜色 + 清除颜色。"""
     items = []
     for color in COLOR_ORDER:
         items.append(
@@ -54,8 +42,7 @@ def menu_structure(prefix):
                 "name": color,
                 "verb": VERB_PREFIX + color.capitalize(),
                 "label": color_label(color),
-                "title": f"{MENU_TITLE} · {color_label(color)}",
-                "command": _build_command(prefix, "quick-color", color),
+                "command": _build_command("quick-color", color),
             }
         )
     items.append(
@@ -63,15 +50,24 @@ def menu_structure(prefix):
             "name": "clear",
             "verb": VERB_PREFIX + "Clear",
             "label": CLEAR_LABEL,
-            "title": f"{MENU_TITLE} · {CLEAR_LABEL}",
-            "command": _build_command(prefix, "quick-clear"),
+            "command": _build_command("quick-clear"),
         }
     )
     return items
 
 
+def child_key(name):
+    """返回子菜单项在注册表中的完整键路径。"""
+    return f"{MENU_CLASS_ROOT}\\shell\\{VERB_PREFIX}{name.capitalize()}"
+
+
+def legacy_flat_key(name):
+    """旧版平铺菜单项的键路径，注册时一并清理。"""
+    return f"{SHELL_ROOT}\\{VERB_PREFIX}{name.capitalize()}"
+
+
 def _delete_tree(root, path):
-    """递归删除注册表键，便于注销右键菜单时清理所有子项。"""
+    """递归删除注册表键，便于注销菜单时清理所有子项。"""
     try:
         with winreg.OpenKey(root, path, 0, winreg.KEY_ALL_ACCESS) as key:
             subkeys = [
@@ -86,30 +82,37 @@ def _delete_tree(root, path):
 
 
 def _remove_all():
-    """清掉旧级联结构与所有平铺项。"""
-    _delete_tree(winreg.HKEY_CURRENT_USER, LEGACY_MENU_KEY)
-    for item in menu_structure([]):
-        _delete_tree(winreg.HKEY_CURRENT_USER, verb_key(item["name"]))
+    """清理级联菜单、子菜单类以及旧版平铺项，保证不留下重复菜单。"""
+    _delete_tree(winreg.HKEY_CURRENT_USER, PARENT_KEY)
+    _delete_tree(winreg.HKEY_CURRENT_USER, MENU_CLASS_ROOT)
+    for item in menu_structure():
+        _delete_tree(winreg.HKEY_CURRENT_USER, legacy_flat_key(item["name"]))
 
 
 def register_context_menu(icon_directory):
-    """把文件夹配色工具注册到文件夹右键菜单，不需要管理员权限。"""
+    """注册二级右键菜单：右键文件夹 → 文件夹配色 → 选择颜色。全程免管理员权限。"""
     icons = ensure_icons(icon_directory)
-    prefix = _command_prefix()
     _remove_all()
 
-    for item in menu_structure(prefix):
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, verb_key(item["name"])) as key:
-            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, item["title"])
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PARENT_KEY) as key:
+        winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, MENU_TITLE)
+        winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, str(icons["blue"]))
+        winreg.SetValueEx(key, "ExtendedSubCommandsKey", 0, winreg.REG_SZ, MENU_CLASS)
+        winreg.SetValueEx(key, "MultiSelectModel", 0, winreg.REG_SZ, "Player")
+
+    for item in menu_structure():
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, child_key(item["name"])) as key:
+            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, item["label"])
             icon_name = "gray" if item["name"] == "clear" else item["name"]
             winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, str(icons[icon_name]))
             with winreg.CreateKey(key, "command") as command_key:
                 winreg.SetValueEx(command_key, None, 0, winreg.REG_SZ, item["command"])
+
     notify_shell()
-    return menu_structure(prefix)
+    return menu_structure()
 
 
 def unregister_context_menu():
-    """移除文件夹右键菜单，不保留任何残留项。"""
+    """移除右键菜单，不保留任何残留项。"""
     _remove_all()
     notify_shell()
