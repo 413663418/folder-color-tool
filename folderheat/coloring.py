@@ -191,7 +191,13 @@ class Colorizer:
         parser.write(output, space_around_delimiters=False)
 
         if ini_existed:
+            # 删除后重建，等价于用户先「清除颜色」再上色：
+            # 只有桌面配置文件被真正重建，资源管理器才会重新绑定图标
             _set_attributes(ini_path, (_get_attributes(ini_path) or 0) & ~0x7)
+            try:
+                ini_path.unlink()
+            except FileNotFoundError:
+                pass
         ini_path.write_text(output.getvalue(), encoding="utf-16")
         # 先清掉只读再设回：属性变化会强制资源管理器重新读取文件夹配置，
         # 否则已经打开的窗口会一直显示旧图标（换色不生效的根因）
