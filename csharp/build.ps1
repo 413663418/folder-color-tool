@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'FolderHeat.csproj'
-$root = Split-Path $PSScriptRoot -Parent
+$root = $PSScriptRoot
 $dist = Join-Path $root 'dist'
 $props = ([xml](Get-Content -LiteralPath $project -Raw)).Project.PropertyGroup
 $exe = "$($props.AssemblyName).exe"

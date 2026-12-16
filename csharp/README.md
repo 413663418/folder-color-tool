@@ -18,16 +18,16 @@
 
 回退时请从便携版选择「系统 → 移除系统菜单 / 恢复原菜单」。安装时如有旧系统菜单，将恢复其命令；原有「发送到」快捷方式如已备份也会恢复。需要移除当前账户入口时使用「移除右键菜单」。如果没有旧菜单，卸载会移除系统入口。卸载本身不会清除已着色的文件夹。
 
-## 从仓库根目录构建
+## 从 csharp 目录构建
 
 需要 .NET SDK 和 .NET Framework 4.8 Developer Pack。只使用框架自带组件。
 
 ```powershell
-./csharp/build.ps1
+./build.ps1
 ```
 
-脚本在 `dist/` 生成单文件程序和按项目版本命名的 ZIP。压缩包只包含程序、使用说明和许可证。可单独运行 `dotnet build csharp/FolderHeat.csproj -c Release` 编译。
+脚本在 `dist/` 生成单文件程序和按项目版本命名的 ZIP。压缩包只包含程序、使用说明和许可证。可单独运行 `dotnet build FolderHeat.csproj -c Release` 编译。
 
-可选的跨版本验证需要 Python 版依赖。运行 `python csharp/verify.py`，测试程序仅在临时目录写入配置。
+可选的跨版本验证需要同级 python 目录中的源码及其依赖。运行 `python verify.py`，测试程序仅在临时目录写入配置。
 
 保留命令行参数 `--data`、`--icons`、`--quick-color red "文件夹路径"`、`--quick-clear "文件夹路径"`、`--pick-color "文件夹路径"`、`--clear-all`、`--repair-icons`、`--register-menu`、`--unregister-menu` 以及管理员命令 `--system-menu install` 和 `--system-menu remove`。升级和回退建议通过主窗口「系统」菜单完成，以同步当前用户的快捷方式。

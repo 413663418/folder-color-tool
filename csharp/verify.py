@@ -1,4 +1,4 @@
-"""Windows integration checks. Run from the repository root after building."""
+"""Windows integration checks. Run after building."""
 
 import json
 import os
@@ -7,7 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-exe = Path(__file__).resolve().parent / "bin/Release/net48/FolderHeat.CSharp.exe"
+project = Path(__file__).resolve().parent
+exe = project / "bin/Release/net48/FolderHeat.CSharp.exe"
 assert exe.exists()
 with tempfile.TemporaryDirectory() as temp:
     base = Path(temp)
@@ -22,7 +23,10 @@ with tempfile.TemporaryDirectory() as temp:
     def run(*args, python=False):
         cmd = [sys.executable, "-m", "folderheat"] if python else [base / "app.exe"]
         subprocess.run(
-            [*cmd, "--data", data, "--icons", icons, *args], check=True, timeout=12
+            [*cmd, "--data", data, "--icons", icons, *args],
+            cwd=project.parent / "python" if python else base,
+            check=True,
+            timeout=12,
         )
 
     (base / "app.exe").write_bytes(exe.read_bytes())
