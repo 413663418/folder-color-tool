@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from .paths import canonical_path, display_path
@@ -13,7 +14,13 @@ class FolderStore:
     def __init__(self, path):
         self.path = Path(path)
         self._lock = threading.RLock()
-        self._data = self._load()
+
+    @contextmanager
+    def _current_data(self):
+        # 主窗口与右键进程共享备份，读取或修改前先获取最新版本。
+        with self._lock:
+            self._data = self._load()
+            yield
 
     def _load(self):
         if not self.path.exists():
@@ -38,12 +45,12 @@ class FolderStore:
     # ---------- 文件夹清单 ----------
 
     def folders(self):
-        with self._lock:
+        with self._current_data():
             return list(self._data["folders"])
 
     def add_folders(self, paths):
         added = []
-        with self._lock:
+        with self._current_data():
             existing = {canonical_path(path) for path in self._data["folders"]}
             for path in paths:
                 shown = display_path(path)
@@ -59,9 +66,11 @@ class FolderStore:
 
     def remove_folders(self, paths):
         keys = {canonical_path(path) for path in paths}
-        with self._lock:
+        with self._current_data():
             remaining = [
-                path for path in self._data["folders"] if canonical_path(path) not in keys
+                path
+                for path in self._data["folders"]
+                if canonical_path(path) not in keys
             ]
             if len(remaining) != len(self._data["folders"]):
                 self._data["folders"] = remaining
@@ -70,7 +79,7 @@ class FolderStore:
     # ---------- 原始图标备份 ----------
 
     def backup(self, path):
-        with self._lock:
+        with self._current_data():
             record = self._data["backups"].get(canonical_path(path))
             return self._decode(record) if record else None
 
@@ -78,7 +87,7 @@ class FolderStore:
         self, path, ini_existed, ini_content, ini_attributes, folder_attributes
     ):
         """只在首次着色时记录原始状态，重复着色不会覆盖真实原貌。"""
-        with self._lock:
+        with self._current_data():
             key = canonical_path(path)
             if key in self._data["backups"]:
                 return False
@@ -96,7 +105,7 @@ class FolderStore:
             return True
 
     def set_color(self, path, color):
-        with self._lock:
+        with self._current_data():
             record = self._data["backups"].get(canonical_path(path))
             if record is None:
                 return
@@ -108,7 +117,7 @@ class FolderStore:
         return record["color"] if record else None
 
     def list_backups(self):
-        with self._lock:
+        with self._current_data():
             items = []
             for key, record in self._data["backups"].items():
                 item = self._decode(record)
@@ -118,7 +127,7 @@ class FolderStore:
             return items
 
     def delete_backup(self, path):
-        with self._lock:
+        with self._current_data():
             key = canonical_path(path)
             if key in self._data["backups"]:
                 del self._data["backups"][key]

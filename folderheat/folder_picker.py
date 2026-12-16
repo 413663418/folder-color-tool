@@ -2,7 +2,7 @@
 
 import ctypes
 import os
-from ctypes import POINTER, byref, c_uint32, c_void_p, c_wchar_p, c_long
+from ctypes import POINTER, byref, c_long, c_uint32, c_void_p, c_wchar_p
 
 HRESULT = c_long
 
@@ -78,11 +78,17 @@ def _create_dialog():
 
 def _configure(dialog, title):
     options = c_uint32()
-    _check(_method(dialog, 10, HRESULT, POINTER(c_uint32))(dialog, byref(options)), "读取选项")
+    _check(
+        _method(dialog, 10, HRESULT, POINTER(c_uint32))(dialog, byref(options)),
+        "读取选项",
+    )
     _check(
         _method(dialog, 9, HRESULT, c_uint32)(
             dialog,
-            options.value | FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM,
+            options.value
+            | FOS_PICKFOLDERS
+            | FOS_ALLOWMULTISELECT
+            | FOS_FORCEFILESYSTEM,
         ),
         "设置选项",
     )
@@ -154,7 +160,9 @@ def pick_folders(owner=0, title="选择文件夹（可多选）", initial_dir=No
         _configure(dialog, title)
         if initial_dir and os.path.isdir(initial_dir):
             _set_initial_folder(dialog, initial_dir)
-        result = _method(dialog, 3, HRESULT, c_void_p)(dialog, c_void_p(int(owner or 0)))
+        result = _method(dialog, 3, HRESULT, c_void_p)(
+            dialog, c_void_p(int(owner or 0))
+        )
         if result < 0:
             return []
         return _collect_paths(dialog)

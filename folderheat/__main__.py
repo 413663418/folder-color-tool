@@ -2,14 +2,18 @@ import argparse
 import os
 import sys
 import tkinter as tk
-from datetime import datetime
 from pathlib import Path
 
 from folderheat.coloring import COLOR_ORDER, Colorizer
-from folderheat.context_menu import register_context_menu, unregister_context_menu
+from folderheat.context_menu import (
+    choose_color,
+    menu_store,
+    register_context_menu,
+    system_menu,
+    unregister_context_menu,
+)
 from folderheat.store import FolderStore
 from folderheat.ui import FolderColorApp
-
 
 if getattr(sys, "frozen", False):
     # 打包成 exe 后，数据目录放在 exe 同级的 data 下，便于整个文件夹拷贝
@@ -77,6 +81,13 @@ def build_parser():
         action="store_true",
         help="从文件夹右键菜单移除文件夹配色工具",
     )
+    parser.add_argument("--pick-color", type=Path, help="为单个文件夹弹出配色菜单")
+    parser.add_argument("--system-action", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--system-menu",
+        choices=("install", "remove"),
+        help="安装或移除所有账户的配色菜单",
+    )
     return parser
 
 
@@ -97,23 +108,6 @@ def report_errors(errors):
         show_error_dialog("\n".join(errors))
 
 
-def log_menu_run(argv, errors):
-    """记录右键菜单每次调用的参数与结果，便于排查「点了没反应」。"""
-    if os.name != "nt":
-        return
-    base = os.environ.get("LOCALAPPDATA")
-    if not base:
-        return
-    try:
-        directory = Path(base) / "FolderHeat"
-        directory.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        lines = [stamp, "argv=" + " ".join(argv), "errors=" + str(errors)]
-        (directory / "menu-last.log").write_text("\n".join(lines), encoding="utf-8")
-    except OSError:
-        pass
-
-
 def repair_icons(colorizer):
     repaired, errors = colorizer.repair_icon_paths()
     for error in errors:
@@ -125,9 +119,20 @@ def repair_icons(colorizer):
 def main(argv=None):
     args = build_parser().parse_args(argv)
 
+    if args.system_menu:
+        try:
+            system_menu(args.system_menu == "install")
+        except OSError as error:
+            show_error_dialog(str(error))
+            return 1
+        return 0
+
+    if args.system_action:
+        args.data = menu_store()
+
     if args.register_menu:
         register_context_menu(args.icons)
-        print("右键菜单注册成功。")
+        print("右键菜单已添加。")
         return 0
 
     if args.unregister_menu:
@@ -138,13 +143,24 @@ def main(argv=None):
     store = FolderStore(args.data)
     colorizer = Colorizer(store, args.icons)
 
+    if args.pick_color:
+        if not args.pick_color.is_dir():
+            show_error_dialog("请选择单个文件夹。")
+            return 1
+        selected = choose_color(args.pick_color)
+        if not selected:
+            return 0
+        if selected == "clear":
+            args.quick_clear = [args.pick_color]
+        else:
+            args.quick_color = [selected, args.pick_color]
+
     if args.quick_color:
         color, folder = args.quick_color
         if color not in COLOR_ORDER:
             print(f"不支持的颜色：{color}", file=sys.stderr)
             return 2
         errors = colorizer.apply([Path(folder)], color)
-        log_menu_run(sys.argv[1:], errors)
         report_errors(errors)
         print(f"上色完成，{len(errors)} 项失败。")
         return 1 if errors else 0
@@ -152,7 +168,6 @@ def main(argv=None):
     if args.quick_clear:
         folder = args.quick_clear[0]
         errors = colorizer.clear([Path(folder)])
-        log_menu_run(sys.argv[1:], errors)
         report_errors(errors)
         print(f"清除完成，{len(errors)} 项失败。")
         return 1 if errors else 0
@@ -167,14 +182,16 @@ def main(argv=None):
     if args.repair_icons:
         return repair_icons(colorizer)
 
-    # 工具目录移动后图标会失效，每次启动时静默修正
+    # 迁移历史版本留下的失效图标路径。
     repaired, errors = colorizer.repair_icon_paths()
 
     window = tk.Tk()
     app = FolderColorApp(window, store, colorizer)
     if repaired or errors:
         message = f"已自动修正 {repaired} 个文件夹的图标路径"
-        app.status.set(f"{message}，{len(errors)} 项失败。" if errors else f"{message}。")
+        app.status.set(
+            f"{message}，{len(errors)} 项失败。" if errors else f"{message}。"
+        )
     app.run()
     return 0
 

@@ -7,11 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from folderheat.coloring import (
-    SHCNE_ASSOCCHANGED,
+    SHCNE_ATTRIBUTES,
     SHCNE_UPDATEDIR,
     SHCNE_UPDATEITEM,
-    SHCNF_FLUSH,
-    SHCNF_PATHW,
     Colorizer,
     _decode_ini,
     notify_shell,
@@ -127,7 +125,9 @@ class ColorizerTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows 文件属性验证")
     def test_readonly_attribute_is_removed_after_clear(self):
-        original_attributes = ctypes.windll.kernel32.GetFileAttributesW(str(self.folder_a))
+        original_attributes = ctypes.windll.kernel32.GetFileAttributesW(
+            str(self.folder_a)
+        )
 
         self.colorizer.apply([self.folder_a], "green")
         self.assertTrue(
@@ -140,24 +140,38 @@ class ColorizerTests(unittest.TestCase):
             original_attributes,
         )
 
+    def test_refresh_only_matching_explorer(self):
+        from unittest.mock import Mock
+
+        from folderheat.coloring import refresh_views
+
+        matching, other = Mock(), Mock()
+        matching.FullName = other.FullName = "explorer.exe"
+        matching.Document.Folder.Self.Path = str(self.folder_a.parent)
+        other.Document.Folder.Self.Path = str(self.folder_a)
+        with patch("win32com.client.Dispatch") as dispatch:
+            dispatch.return_value.Windows.return_value = [other, matching]
+            refresh_views([self.folder_a, self.folder_a])
+        matching.Refresh.assert_called_once()
+        other.Refresh.assert_not_called()
+
     def test_notify_shell_sends_path_events_with_unicode_flags(self):
-        with patch("folderheat.coloring.ctypes.windll.shell32.SHChangeNotify") as notify:
+        with patch(
+            "folderheat.coloring.ctypes.windll.shell32.SHChangeNotify"
+        ) as notify:
             notify_shell(self.folder_a)
 
-        self.assertEqual(notify.call_count, 5)
-        events = [call.args[0] for call in notify.call_args_list]
+        calls = notify.call_args_list
         self.assertEqual(
-            events,
-            [
-                SHCNE_UPDATEITEM,
-                SHCNE_UPDATEITEM,
-                SHCNE_UPDATEDIR,
-                SHCNE_UPDATEDIR,
-                SHCNE_ASSOCCHANGED,
-            ],
+            [c.args[0] for c in calls],
+            [SHCNE_ATTRIBUTES, SHCNE_UPDATEITEM, SHCNE_UPDATEDIR],
         )
-        self.assertEqual(notify.call_args_list[0].args[1], SHCNF_PATHW | SHCNF_FLUSH)
-        self.assertIn("desktop.ini", notify.call_args_list[0].args[2].value)
+        # SDK 数值独立校验，避免测试与实现共用同一个错误常量。
+        self.assertEqual([c.args[1] for c in calls], [0x1005] * 3)
+        self.assertEqual(
+            [c.args[2].value for c in calls],
+            [str(self.folder_a)] * 2 + [str(self.folder_a.parent)],
+        )
 
     def test_apply_updates_folder_timestamp_to_invalidate_icon_cache(self):
         before = self.folder_a.stat().st_mtime
@@ -167,7 +181,9 @@ class ColorizerTests(unittest.TestCase):
         self.assertGreater(self.folder_a.stat().st_mtime, before)
 
     def test_apply_drops_new_backup_when_write_fails(self):
-        with patch("folderheat.coloring._set_attributes", side_effect=OSError("denied")):
+        with patch(
+            "folderheat.coloring._set_attributes", side_effect=OSError("denied")
+        ):
             errors = self.colorizer.apply([self.folder_a], "red")
 
         self.assertEqual(len(errors), 1)
@@ -176,7 +192,9 @@ class ColorizerTests(unittest.TestCase):
     def test_apply_keeps_existing_backup_when_write_fails(self):
         self.colorizer.apply([self.folder_a], "red")
 
-        with patch("folderheat.coloring._set_attributes", side_effect=OSError("denied")):
+        with patch(
+            "folderheat.coloring._set_attributes", side_effect=OSError("denied")
+        ):
             errors = self.colorizer.apply([self.folder_a], "blue")
 
         self.assertEqual(len(errors), 1)

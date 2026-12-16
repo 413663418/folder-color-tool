@@ -1,72 +1,84 @@
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+from folderheat.__main__ import main
 from folderheat.coloring import COLOR_ORDER
-from folderheat.context_menu import (
-    CLEAR_LABEL,
-    MENU_CLASS_ROOT,
-    MENU_TITLE,
-    child_key,
-    menu_structure,
-    register_context_menu,
-)
+from folderheat.context_menu import register_context_menu
 
 
 class ContextMenuTests(unittest.TestCase):
-    def test_menu_structure_contains_colors_and_clear(self):
-        items = menu_structure()
-
-        self.assertEqual(len(items), 9)
-        self.assertEqual([item["name"] for item in items[:8]], COLOR_ORDER)
-        self.assertEqual(items[-1]["name"], "clear")
-        self.assertEqual(items[-1]["label"], CLEAR_LABEL)
-        self.assertEqual(MENU_TITLE, "文件夹配色")
-
-    def test_commands_end_with_folder_placeholder(self):
-        for item in menu_structure():
-            self.assertTrue(item["command"].endswith('"%1"'), item["command"])
-
-    def test_color_command_contains_color_and_action(self):
-        red = menu_structure()[0]
-
-        self.assertIn("--quick-color red", red["command"])
-        self.assertEqual(red["label"], "红")
-
-    def test_clear_command_contains_action(self):
-        self.assertIn("--quick-clear", menu_structure()[-1]["command"])
-
-    def test_child_verbs_live_under_menu_class(self):
-        items = menu_structure()
-        verbs = [item["verb"] for item in items]
-
-        self.assertEqual(len(set(verbs)), 9)
-        for item in items:
-            self.assertEqual(child_key(item["name"]).split("\\")[-1], item["verb"])
-            self.assertTrue(child_key(item["name"]).startswith(MENU_CLASS_ROOT))
-
-    def test_register_creates_parent_and_nine_children(self):
-        icons = {color: Path(color + ".ico") for color in COLOR_ORDER}
-        icons["gray"] = Path("gray.ico")
-        written = []
-
-        with patch("folderheat.context_menu._remove_all") as remove, patch(
-            "folderheat.context_menu.ensure_icons", return_value=icons
-        ), patch("folderheat.context_menu.winreg.CreateKey") as create, patch(
-            "folderheat.context_menu.winreg.SetValueEx",
-            side_effect=lambda _key, name, *rest: written.append(name),
-        ), patch("folderheat.context_menu.notify_shell"):
-            create.return_value.__enter__.return_value = MagicMock()
-            items = register_context_menu(Path("icons"))
-
+    def test_register_command(self):
+        with (
+            patch(
+                "folderheat.context_menu.winreg.OpenKey", side_effect=FileNotFoundError
+            ),
+            patch("folderheat.context_menu._send_to"),
+            patch("folderheat.context_menu._remove_all") as remove,
+            patch(
+                "folderheat.context_menu.ensure_icons",
+                return_value={c: Path(c + ".ico") for c in COLOR_ORDER},
+            ),
+            patch("folderheat.context_menu.winreg.CreateKey") as create,
+            patch("folderheat.context_menu.winreg.SetValueEx") as write,
+            patch("folderheat.context_menu.notify_shell"),
+        ):
+            register_context_menu(Path("icons"))
         remove.assert_called_once()
-        self.assertEqual(len(items), 9)
-        # 1 个父菜单键 + 9 个子菜单键 + 9 个 command 子键
         self.assertEqual(create.call_count, 19)
-        self.assertEqual(written.count("MUIVerb"), 10)
-        self.assertEqual(written.count("Icon"), 10)
-        self.assertEqual(written.count(None), 9)
+        self.assertEqual(create.call_args.args[1], "command")
+        commands = [c.args[-1] for c in write.call_args_list if c.args[1] is None]
+        self.assertEqual(len(commands), 9)
+        for cmd, color in zip(commands, COLOR_ORDER):
+            self.assertTrue(cmd.endswith(f' --quick-color {color} "%1"'))
+        self.assertTrue(commands[-1].endswith(' --quick-clear "%1"'))
 
+    def test_store_pointer(self):
+        import tempfile
 
-if __name__ == "__main__":
-    unittest.main()
+        from folderheat.context_menu import menu_store
+
+        with tempfile.TemporaryDirectory() as directory:
+            pointer = Path(directory) / "portable-store.txt"
+            with patch("folderheat.context_menu._store_pointer", return_value=pointer):
+                self.assertEqual(
+                    menu_store(), pointer.with_name("colored-folders.json")
+                )
+                data = Path(directory) / "便携版" / "colored-folders.json"
+                pointer.write_text(str(data), encoding="utf-8")
+                self.assertEqual(menu_store(), data)
+
+    def test_system_actions_use_user_store(self):
+        with (
+            patch("folderheat.__main__.menu_store", return_value=Path("account.json")),
+            patch("folderheat.__main__.FolderStore") as store,
+            patch("folderheat.__main__.Colorizer") as colorizer,
+        ):
+            colorizer.return_value.clear.return_value = []
+            self.assertEqual(main(["--system-action", "--quick-clear", "sample"]), 0)
+            store.assert_called_once_with(Path("account.json"))
+
+    def run_picker(self, choice):
+        with (
+            patch.object(Path, "is_dir", return_value=True),
+            patch("folderheat.__main__.choose_color", return_value=choice),
+            patch("folderheat.__main__.Colorizer") as cls,
+        ):
+            obj = cls.return_value
+            obj.apply.return_value = obj.clear.return_value = []
+            self.assertEqual(main(["--pick-color", "中文 测试"]), 0)
+            return obj
+
+    def test_cancel(self):
+        obj = self.run_picker(None)
+        obj.apply.assert_not_called()
+        obj.clear.assert_not_called()
+
+    def test_colors(self):
+        for color in COLOR_ORDER:
+            self.run_picker(color).apply.assert_called_once_with(
+                [Path("中文 测试")], color
+            )
+
+    def test_clear(self):
+        self.run_picker("clear").clear.assert_called_once_with([Path("中文 测试")])

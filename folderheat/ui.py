@@ -4,6 +4,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .coloring import COLOR_ORDER, PALETTE, color_label
+from .context_menu import register_context_menu, unregister_context_menu
 from .folder_picker import pick_folders
 
 FONT = ("Microsoft YaHei UI", 9)
@@ -20,6 +21,19 @@ class FolderColorApp:
         self._build()
         self.reload()
 
+    def _set_menu(self, enabled):
+        try:
+            if enabled:
+                register_context_menu(self.colorizer.icon_directory)
+                self.status.set(
+                    "已添加。右键单个文件夹 → 文件夹配色 → 选择颜色。也可从“发送到”打开色板。"
+                )
+            else:
+                unregister_context_menu()
+                self.status.set("已移除文件夹配色菜单。")
+        except OSError as error:
+            messagebox.showerror("右键菜单设置失败", str(error))
+
     def _build(self):
         self.window.title("文件夹配色工具")
         self.window.geometry("980x660")
@@ -29,7 +43,9 @@ class FolderColorApp:
         container = ttk.Frame(self.window, padding=12)
         container.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(container, text="文件夹配色工具", font=("Microsoft YaHei UI", 16, "bold")).pack(anchor=tk.W)
+        ttk.Label(
+            container, text="文件夹配色工具", font=("Microsoft YaHei UI", 16, "bold")
+        ).pack(anchor=tk.W)
         ttk.Label(
             container,
             text="添加文件夹时可按住 Ctrl / Shift 一次选多个；在列表中选中后点色块即可换色，清除后恢复系统默认样式。",
@@ -38,10 +54,23 @@ class FolderColorApp:
 
         toolbar = ttk.Frame(container)
         toolbar.pack(fill=tk.X, pady=(0, 8))
-        ttk.Button(toolbar, text="添加文件夹…", command=self.add_folders).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(toolbar, text="从列表移除", command=self.remove_folders).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(toolbar, text="打开文件夹", command=self.open_folders).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(toolbar, text="添加文件夹…", command=self.add_folders).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
+        ttk.Button(toolbar, text="从列表移除", command=self.remove_folders).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
+        ttk.Button(toolbar, text="打开文件夹", command=self.open_folders).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
         ttk.Button(toolbar, text="刷新", command=self.reload).pack(side=tk.LEFT)
+
+        ttk.Button(
+            toolbar, text="移除右键菜单", command=lambda: self._set_menu(False)
+        ).pack(side=tk.RIGHT)
+        ttk.Button(
+            toolbar, text="添加到右键菜单", command=lambda: self._set_menu(True)
+        ).pack(side=tk.RIGHT, padx=6)
 
         table_frame = ttk.Frame(container)
         table_frame.pack(fill=tk.BOTH, expand=True)
@@ -57,7 +86,9 @@ class FolderColorApp:
         self.tree.column("color", width=80, anchor=tk.CENTER, stretch=False)
         self.tree.column("path", width=620, stretch=True)
         self.tree.column("state", width=140, anchor=tk.CENTER, stretch=False)
-        scrollbar = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=self.tree.yview)
+        scrollbar = ttk.Scrollbar(
+            table_frame, orient=tk.VERTICAL, command=self.tree.yview
+        )
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
@@ -71,7 +102,9 @@ class FolderColorApp:
         self.tree.bind("<<TreeviewSelect>>", self._update_status)
         self.window.bind("<ButtonRelease-1>", self._marquee_end, add="+")
 
-        palette_frame = ttk.LabelFrame(container, text="为所选文件夹设置颜色", padding=10)
+        palette_frame = ttk.LabelFrame(
+            container, text="为所选文件夹设置颜色", padding=10
+        )
         palette_frame.pack(fill=tk.X, pady=(10, 8))
         colors = ttk.Frame(palette_frame)
         colors.pack(anchor=tk.W)
@@ -94,8 +127,12 @@ class FolderColorApp:
 
         clear_frame = ttk.Frame(container)
         clear_frame.pack(fill=tk.X)
-        ttk.Button(clear_frame, text="清除所选颜色", command=self.clear_selected).pack(side=tk.LEFT)
-        ttk.Button(clear_frame, text="清除全部颜色", command=self.clear_all).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(clear_frame, text="清除所选颜色", command=self.clear_selected).pack(
+            side=tk.LEFT
+        )
+        ttk.Button(clear_frame, text="清除全部颜色", command=self.clear_all).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
         ttk.Label(
             clear_frame,
             text="提示：仅修改图标样式，不会移动或删除文件夹内容。",
@@ -128,9 +165,7 @@ class FolderColorApp:
 
     def _update_status(self, _event=None):
         rows = self.tree.get_children()
-        colored = sum(
-            1 for iid in rows if self.tree.set(iid, "state") == "已着色"
-        )
+        colored = sum(1 for iid in rows if self.tree.set(iid, "state") == "已着色")
         text = f"共 {len(rows)} 个文件夹，其中 {colored} 个已着色。"
         selected = len(self.tree.selection())
         if selected:
@@ -167,9 +202,9 @@ class FolderColorApp:
                 self._marquee_box.attributes("-alpha", 0.45)
             except tk.TclError:
                 pass
-            tk.Canvas(
-                self._marquee_box, bg="#3f7fe0", highlightthickness=0
-            ).pack(fill=tk.BOTH, expand=True)
+            tk.Canvas(self._marquee_box, bg="#3f7fe0", highlightthickness=0).pack(
+                fill=tk.BOTH, expand=True
+            )
         left = min(origin[0], event.x)
         top = min(origin[1], event.y)
         width = max(abs(event.x - origin[0]), 1)
@@ -256,7 +291,10 @@ class FolderColorApp:
         for path in paths:
             if self.tree.exists(path):
                 self.tree.selection_add(path)
-        self._report(f"已为 {len(paths) - len(errors)} 个文件夹设置{color_label(color)}色", errors)
+        self._report(
+            f"已为 {len(paths) - len(errors)} 个文件夹设置{color_label(color)}色",
+            errors,
+        )
 
     def clear_selected(self):
         paths = self._selected_paths()
@@ -268,7 +306,9 @@ class FolderColorApp:
         self._report(f"已清除 {len(paths) - len(errors)} 个文件夹的颜色", errors)
 
     def clear_all(self):
-        if not messagebox.askyesno("清除全部颜色", "将还原所有已着色文件夹的原始图标，确定继续？"):
+        if not messagebox.askyesno(
+            "清除全部颜色", "将还原所有已着色文件夹的原始图标，确定继续？"
+        ):
             return
         errors = self.colorizer.clear_all()
         self.reload()
@@ -281,4 +321,3 @@ class FolderColorApp:
 
     def run(self):
         self.window.mainloop()
-

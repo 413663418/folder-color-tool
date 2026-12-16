@@ -13,6 +13,11 @@ from folderheat.paths import canonical_path
 
 
 class CommandLineTests(unittest.TestCase):
+    def test_register_menu(self):
+        with patch("folderheat.__main__.register_context_menu") as register:
+            self.assertEqual(main(["--register-menu", "--icons", "icons"]), 0)
+            register.assert_called_once_with(Path("icons"))
+
     def test_help_formats_environment_variable_percent_signs(self):
         help_text = build_parser().format_help()
 

@@ -1,12 +1,14 @@
+import os
+import shutil
 import sys
 import winreg
 from pathlib import Path
 
 from .coloring import COLOR_ORDER, color_label, ensure_icons, notify_shell
 
-
 SHELL_ROOT = r"Software\Classes\Directory\shell"
-PARENT_KEY = SHELL_ROOT + r"\FolderHeat"
+PARENT_KEY = SHELL_ROOT + r"\FolderHeatPalette"
+SYSTEM_KEY = SHELL_ROOT + r"\FolderHeatPaletteMachine"
 MENU_CLASS = "FolderHeat.Menu"
 MENU_CLASS_ROOT = r"Software\Classes" + "\\" + MENU_CLASS
 VERB_PREFIX = "FolderHeat"
@@ -22,43 +24,53 @@ def _launcher_prefix():
     return f'"{Path(sys.executable)}" "{launcher}"'
 
 
-def _build_command(action, color=None):
-    """子菜单命令，末尾的 %1 由资源管理器替换成右键选中的文件夹。"""
-    if action == "quick-color":
-        arguments = f"--quick-color {color}"
-    elif action == "quick-clear":
-        arguments = "--quick-clear"
-    else:
-        raise ValueError(f"不支持的动作：{action}")
-    return f'{_launcher_prefix()} {arguments} "%1"'
+def choose_color(folder):
+    """显示所选目录和色块，关闭时不改动目录。"""
+    import tkinter as tk
 
+    from .coloring import PALETTE
 
-def menu_structure():
-    """二级菜单结构：8 种颜色 + 清除颜色。"""
-    items = []
-    for color in COLOR_ORDER:
-        items.append(
-            {
-                "name": color,
-                "verb": VERB_PREFIX + color.capitalize(),
-                "label": color_label(color),
-                "command": _build_command("quick-color", color),
-            }
-        )
-    items.append(
-        {
-            "name": "clear",
-            "verb": VERB_PREFIX + "Clear",
-            "label": CLEAR_LABEL,
-            "command": _build_command("quick-clear"),
-        }
+    window = tk.Tk()
+    window.withdraw()
+    window.title("文件夹配色")
+    window.resizable(False, False)
+    window.attributes("-topmost", True)
+    selected = None
+
+    def finish(value=None):
+        nonlocal selected
+        selected = value
+        window.destroy()
+
+    panel = tk.Frame(window, padx=12, pady=10)
+    panel.pack()
+    tk.Label(panel, text=folder.name[-32:], anchor="w").grid(
+        row=0, column=0, columnspan=4, sticky="ew", pady=(0, 6)
     )
-    return items
-
-
-def child_key(name):
-    """返回子菜单项在注册表中的完整键路径。"""
-    return f"{MENU_CLASS_ROOT}\\shell\\{VERB_PREFIX}{name.capitalize()}"
+    for index, color in enumerate(COLOR_ORDER):
+        tk.Button(
+            panel,
+            text=color_label(color),
+            width=7,
+            pady=6,
+            relief="flat",
+            bg=PALETTE[color]["hex"],
+            fg="#302400" if color == "yellow" else "white",
+            command=lambda name=color: finish(name),
+        ).grid(row=1 + index // 4, column=index % 4, padx=2, pady=2)
+    tk.Button(panel, text=CLEAR_LABEL, command=lambda: finish("clear")).grid(
+        row=3, column=0, columnspan=4, sticky="ew", pady=(8, 0)
+    )
+    window.bind("<Escape>", lambda event: finish())
+    window.protocol("WM_DELETE_WINDOW", finish)
+    window.update_idletasks()
+    x, y = window.winfo_pointerxy()
+    x = max(0, min(x, window.winfo_screenwidth() - window.winfo_reqwidth() - 20))
+    y = max(32, min(y, window.winfo_screenheight() - window.winfo_reqheight() - 95))
+    window.geometry(f"+{x}+{y}")
+    window.deiconify()
+    window.mainloop()
+    return selected
 
 
 def legacy_flat_key(name):
@@ -84,35 +96,132 @@ def _delete_tree(root, path):
 def _remove_all():
     """清理级联菜单、子菜单类以及旧版平铺项，保证不留下重复菜单。"""
     _delete_tree(winreg.HKEY_CURRENT_USER, PARENT_KEY)
+    _delete_tree(winreg.HKEY_CURRENT_USER, SHELL_ROOT + r"\ColorWithFolderHeat")
+    _delete_tree(
+        winreg.HKEY_CURRENT_USER, r"Software\Classes\Folder\shell\ColorWithFolderHeat"
+    )
+    _delete_tree(winreg.HKEY_CURRENT_USER, SHELL_ROOT + r"\FolderHeat")
     _delete_tree(winreg.HKEY_CURRENT_USER, MENU_CLASS_ROOT)
-    for item in menu_structure():
-        _delete_tree(winreg.HKEY_CURRENT_USER, legacy_flat_key(item["name"]))
+    for name in COLOR_ORDER + ["clear"]:
+        _delete_tree(winreg.HKEY_CURRENT_USER, legacy_flat_key(name))
+
+
+def _send_to(install, icon=None):
+    from win32com.client import Dispatch
+
+    shell = Dispatch("WScript.Shell")
+    path = Path(shell.SpecialFolders("SendTo")) / "文件夹配色 (FolderHeat).lnk"
+    if not install:
+        path.unlink(missing_ok=True)
+        return
+    link = shell.CreateShortcut(str(path))
+    link.TargetPath = sys.executable
+    args = (
+        ""
+        if getattr(sys, "frozen", False)
+        else f'"{Path(__file__).resolve().parents[1] / "folderheat_launcher.py"}" '
+    )
+    link.Arguments = args + "--pick-color"
+    link.IconLocation = str(icon.resolve()) + ",0"
+    link.Save()
 
 
 def register_context_menu(icon_directory):
-    """注册二级右键菜单：右键文件夹 → 文件夹配色 → 选择颜色。全程免管理员权限。"""
+    """在文件夹经典菜单中直接提供八种颜色和还原操作。"""
     icons = ensure_icons(icon_directory)
     _remove_all()
-
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PARENT_KEY) as key:
-        winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, MENU_TITLE)
-        winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, str(icons["blue"]))
-        winreg.SetValueEx(key, "ExtendedSubCommandsKey", 0, winreg.REG_SZ, MENU_CLASS)
-        winreg.SetValueEx(key, "MultiSelectModel", 0, winreg.REG_SZ, "Player")
-
-    for item in menu_structure():
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, child_key(item["name"])) as key:
-            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, item["label"])
-            icon_name = "gray" if item["name"] == "clear" else item["name"]
-            winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, str(icons[icon_name]))
-            with winreg.CreateKey(key, "command") as command_key:
-                winreg.SetValueEx(command_key, None, 0, winreg.REG_SZ, item["command"])
-
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, SYSTEM_KEY):
+            pass
+    except FileNotFoundError:
+        write_palette(winreg.HKEY_CURRENT_USER, PARENT_KEY, icons, _launcher_prefix())
+    if getattr(sys, "frozen", False):
+        pointer = _store_pointer()
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        data = Path(sys.executable).parent / "data" / "colored-folders.json"
+        pointer.write_text(str(data), encoding="utf-8")
+    _send_to(True, icons["blue"])
     notify_shell()
-    return menu_structure()
+
+
+def write_palette(root, path, icons, prefix):
+    with winreg.CreateKey(root, path) as key:
+        for field, value in (
+            ("MUIVerb", MENU_TITLE),
+            ("Icon", str(icons["blue"])),
+            ("SubCommands", ""),
+            ("Position", "Top"),
+        ):
+            winreg.SetValueEx(key, field, 0, winreg.REG_SZ, value)
+        for index, name in enumerate([*COLOR_ORDER, "clear"]):
+            clear = name == "clear"
+            action = "--quick-clear" if clear else f"--quick-color {name}"
+            with winreg.CreateKey(key, rf"shell\{index:02d}_{name}") as item:
+                winreg.SetValueEx(
+                    item,
+                    "MUIVerb",
+                    0,
+                    winreg.REG_SZ,
+                    CLEAR_LABEL if clear else color_label(name) + "色",
+                )
+                winreg.SetValueEx(item, "MultiSelectModel", 0, winreg.REG_SZ, "Single")
+                if not clear:
+                    winreg.SetValueEx(item, "Icon", 0, winreg.REG_SZ, str(icons[name]))
+                with winreg.CreateKey(item, "command") as command:
+                    winreg.SetValueEx(
+                        command, None, 0, winreg.REG_SZ, f'{prefix} {action} "%1"'
+                    )
 
 
 def unregister_context_menu():
-    """移除右键菜单，不保留任何残留项。"""
+    """移除当前用户的菜单和发送到快捷方式。"""
     _remove_all()
+    _send_to(False)
+    notify_shell()
+
+
+def _store_pointer():
+    return Path(os.environ["LOCALAPPDATA"]) / "FolderHeat" / "portable-store.txt"
+
+
+def menu_store():
+    """使用当前账户登记的便携版备份，其他账户各自独立保存。"""
+    pointer = _store_pointer()
+    try:
+        path = Path(pointer.read_text(encoding="utf-8").strip())
+        if path.is_absolute() and path.name == "colored-folders.json":
+            return path
+    except FileNotFoundError:
+        pass
+    return pointer.with_name("colored-folders.json")
+
+
+def system_menu(install):
+    """仅由管理员从便携版执行，菜单命令以点击者权限运行。"""
+    if not getattr(sys, "frozen", False):
+        raise OSError("请使用打包版设置系统菜单。")
+    from win32com.shell import shell, shellcon
+
+    base = Path(shell.SHGetFolderPath(0, shellcon.CSIDL_PROGRAM_FILES, None, 0))
+    directory = base / "FolderHeat"
+    exe = directory / "FolderHeat.exe"
+    if directory.exists() and directory.lstat().st_file_attributes & 0x400:
+        raise OSError("安装位置不能是链接。")
+    if directory.exists() and not exe.is_file() and any(directory.iterdir()):
+        raise OSError("安装目录已被其他文件占用。")
+    if install:
+        directory.mkdir(exist_ok=True)
+        if any(f.lstat().st_file_attributes & 0x400 for f in directory.iterdir()):
+            raise OSError("安装目录中存在链接，请检查。")
+        shutil.copyfile(sys.executable, exe)
+        icons = ensure_icons(directory)
+        write_palette(
+            winreg.HKEY_LOCAL_MACHINE, SYSTEM_KEY, icons, f'"{exe}" --system-action'
+        )
+    else:
+        _delete_tree(winreg.HKEY_LOCAL_MACHINE, SYSTEM_KEY)
+        for name in ["FolderHeat.exe", *(c + ".ico" for c in COLOR_ORDER)]:
+            (directory / name).unlink(missing_ok=True)
+        if directory.exists() and not any(directory.iterdir()):
+            directory.rmdir()
     notify_shell()

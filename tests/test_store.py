@@ -18,6 +18,14 @@ class StoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_window_preserves_menu_backup(self):
+        menu = FolderStore(self.path)
+        menu.save_backup(self.root, True, b"original", 6, 16)
+        menu.set_color(self.root, "red")
+        self.store.add_folders([self.root])
+        self.assertEqual(self.store.color_of(self.root), "red")
+        self.assertEqual(menu.backup(self.root)["ini_content"], b"original")
+
     def test_added_folders_are_deduplicated_and_persisted(self):
         first = self.root / "A"
         second = self.root / "B"

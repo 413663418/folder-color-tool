@@ -19,3 +19,14 @@ desktop.ini
 
 # WorkBuddy 本地会话数据
 .workbuddy/
+
+# 开发环境与个人文件
+.venv/
+.ruff_cache/
+.pytest_cache/
+.screenshots/
+.env
+.env.*
+*.log
+/交接-*.md
+/docs/文件夹热度排序与染色_可行性方案.md
