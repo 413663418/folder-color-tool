@@ -1,0 +1,162 @@
+using Microsoft.Win32;
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+
+namespace FolderHeat
+{
+    internal static class Menus
+    {
+        const string Root = @"Software\Classes\Directory\shell\FolderHeatPalette";
+        const string Machine = Root + "Machine";
+        const string Saved = @"SOFTWARE\FolderHeatSharp\PreviousMenu";
+        const string Marker = "FolderHeatCSharp";
+        static readonly string DirectoryName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FolderHeatSharp");
+        internal static readonly string Installed = Path.Combine(DirectoryName, "FolderHeat.CSharp.exe");
+        static readonly string Link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "文件夹配色 (FolderHeat).lnk");
+
+        static string PreviousLink => Path.Combine(Paths.Home, "python-sendto.lnk");
+
+        static void RestoreLink()
+        {
+            if (!File.Exists(PreviousLink)) return;
+            File.Copy(PreviousLink, Link, true);
+            File.Delete(PreviousLink);
+        }
+
+        static void Write(RegistryKey root, string path, string exe, bool system)
+        {
+            using (var key = root.CreateSubKey(path))
+            {
+                key.SetValue(Marker, 1);
+                key.SetValue("MUIVerb", "文件夹配色");
+                key.SetValue("Position", "Top");
+                key.SetValue("Icon", exe + ",0");
+                key.SetValue("SubCommands", "");
+                for (int i = 0; i <= Palette.Names.Length; i++)
+                {
+                    bool clear = i == Palette.Names.Length;
+                    string name = clear ? "clear" : Palette.Names[i];
+                    string action = clear ? "--quick-clear" : "--quick-color " + name;
+                    using (var item = key.CreateSubKey(@"shell\" + i.ToString("00") + "_" + name))
+                    {
+                        item.SetValue("MUIVerb", clear ? "清除颜色" : Palette.Labels[i] + "色");
+                        item.SetValue("MultiSelectModel", "Single");
+                        if (!clear) item.SetValue("Icon", Palette.IconFile(name, system ? DirectoryName : null));
+                        using (var command = item.CreateSubKey("command"))
+                            command.SetValue("", Quote(exe) + (system ? " --system-action " : " ") + action + " \"%1\"");
+                    }
+                }
+            }
+        }
+
+        static string Quote(string s) => "\"" + s + "\"";
+
+        public static void User(bool enable)
+        {
+            var root = Registry.CurrentUser;
+            if (!enable)
+            {
+                root.DeleteSubKeyTree(Root, false);
+                if (File.Exists(PreviousLink)) RestoreLink();
+                else File.Delete(Link);
+            }
+            else
+            {
+                Directory.CreateDirectory(Paths.Home);
+                File.WriteAllText(Paths.Pointer, Paths.Data, new UTF8Encoding(false));
+                using (var system = Registry.LocalMachine.OpenSubKey(Machine))
+                {
+                    if (system == null) Write(root, Root, Paths.Exe, false);
+                    else root.DeleteSubKeyTree(Root, false);
+                }
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+                dynamic shortcut = shell.CreateShortcut(Link);
+                if (File.Exists(Link) && !File.Exists(PreviousLink) &&
+                    !String.Equals((string)shortcut.TargetPath, Paths.Exe, StringComparison.OrdinalIgnoreCase))
+                    File.Copy(Link, PreviousLink);
+                shortcut.TargetPath = Paths.Exe;
+                shortcut.Arguments = "--pick-color";
+                shortcut.IconLocation = Paths.Exe + ",0";
+                shortcut.Save();
+            }
+            Shell.MenuChanged();
+        }
+
+        static void CopyTree(RegistryKey source, RegistryKey target)
+        {
+            foreach (string name in source.GetValueNames())
+                target.SetValue(name, source.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames), source.GetValueKind(name));
+            foreach (string name in source.GetSubKeyNames())
+                using (var from = source.OpenSubKey(name))
+                using (var to = target.CreateSubKey(name)) CopyTree(from, to);
+        }
+
+        static void RestorePrevious(RegistryKey root)
+        {
+            root.DeleteSubKeyTree(Machine, false);
+            using (var backup = root.OpenSubKey(Saved))
+            {
+                if (backup == null) return;
+                using (var target = root.CreateSubKey(Machine)) CopyTree(backup, target);
+            }
+            root.DeleteSubKeyTree(Saved, false);
+        }
+
+        public static void SystemMenu(bool install)
+        {
+            using (var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            {
+                if (Directory.Exists(DirectoryName) && (File.GetAttributes(DirectoryName) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("安装目录不能是链接。");
+                bool ours;
+                using (var current = root.OpenSubKey(Machine))
+                    ours = current?.GetValue(Marker) != null;
+                if (install)
+                {
+                    Directory.CreateDirectory(DirectoryName);
+                    if (!Paths.Exe.Equals(Installed, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string temp = Path.Combine(DirectoryName, Guid.NewGuid().ToString("N") + ".exe");
+                        File.Copy(Paths.Exe, temp);
+                        if (File.Exists(Installed)) File.Replace(temp, Installed, null);
+                        else File.Move(temp, Installed);
+                    }
+                    if (!ours)
+                    {
+                        using (var old = root.OpenSubKey(Machine))
+                            if (old != null)
+                            {
+                                using (var backup = root.CreateSubKey(Saved)) CopyTree(old, backup);
+                            }
+                    }
+                    try { Write(root, Machine, Installed, true); }
+                    catch { if (!ours) RestorePrevious(root); throw; }
+                }
+                else if (ours)
+                {
+                    RestorePrevious(root);
+                    foreach (var name in Palette.Names) File.Delete(Path.Combine(DirectoryName, name + ".ico"));
+                    if (!Paths.Exe.Equals(Installed, StringComparison.OrdinalIgnoreCase)) File.Delete(Installed);
+                    if (Directory.Exists(DirectoryName) && Directory.GetFileSystemEntries(DirectoryName).Length == 0)
+                        Directory.Delete(DirectoryName);
+                }
+            }
+            Shell.MenuChanged();
+        }
+
+        public static void RequestSystem(bool install)
+        {
+            var start = new ProcessStartInfo(Paths.Exe, "--system-menu " + (install ? "install" : "remove"))
+            { Verb = "runas", UseShellExecute = true };
+            using (var p = Process.Start(start))
+            {
+                p.WaitForExit();
+                if (p.ExitCode != 0) throw new IOException("未完成系统菜单设置。");
+            }
+            if (install) User(true); else RestoreLink();
+        }
+    }
+}

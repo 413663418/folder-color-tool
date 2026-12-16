@@ -1,0 +1,220 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Linq;
+using System.Reflection;
+using System.Collections.Generic;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace FolderHeat
+{
+    internal static class Paths
+    {
+        public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FolderHeat");
+        public static readonly string Exe = Assembly.GetExecutingAssembly().Location;
+        public static readonly string Pointer = Path.Combine(Home, "portable-store.txt");
+        public static string Icons = Path.Combine(Home, "icons");
+        public static string Data = Path.Combine(Path.GetDirectoryName(Exe), "data", "colored-folders.json");
+        public static string Full(string input)
+        {
+            var path = Path.GetFullPath(input);
+            return path == Path.GetPathRoot(path) ? path : path.TrimEnd('\\', '/');
+        }
+        public static string Key(string path) => Full(path).ToLowerInvariant();
+
+        public static string SystemData()
+        {
+            if (File.Exists(Pointer))
+            {
+                string path = File.ReadAllText(Pointer).Trim();
+                if (Path.IsPathRooted(path) && Path.GetFileName(path) == "colored-folders.json") return path;
+            }
+            return Path.Combine(Home, "colored-folders.json");
+        }
+    }
+
+    internal static class Palette
+    {
+        public static readonly string[] Names = { "red", "orange", "yellow", "green", "blue", "purple", "pink", "gray" };
+        public static readonly string[] Labels = { "红", "橙", "黄", "绿", "蓝", "紫", "粉", "灰" };
+        public static readonly int[] Colors = { 0xe5484d, 0xf76b15, 0xf5d90a, 0x30a46c, 0x3e63dd, 0x8e4ec6, 0xd6409f, 0x6b7280 };
+
+        public static string IconFile(string name, string directory = null)
+        {
+            if (!Names.Contains(name)) throw new ArgumentException("不支持的颜色：" + name);
+            directory = directory ?? Paths.Icons;
+            Directory.CreateDirectory(directory);
+            string file = Path.Combine(directory, name + ".ico");
+            if (!File.Exists(file))
+            {
+                using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream(name + ".ico"))
+                using (var target = File.Open(file, FileMode.CreateNew, FileAccess.Write)) source.CopyTo(target);
+            }
+            return file;
+        }
+    }
+
+    // Field names and base64 encoding are shared with the Python version.
+    internal sealed class Backup
+    {
+        public string display_path { get; set; }
+        public string color { get; set; }
+        public bool ini_existed { get; set; }
+        public string ini_content { get; set; }
+        public int? ini_attributes { get; set; }
+        public int? folder_attributes { get; set; }
+
+        public static Backup Capture(string path)
+        {
+            string ini = Path.Combine(path, "desktop.ini");
+            bool exists = File.Exists(ini);
+            if (exists && (File.GetAttributes(ini) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("不支持链接形式的 desktop.ini。");
+            return new Backup
+            {
+                display_path = path,
+                folder_attributes = (int)File.GetAttributes(path),
+                ini_existed = exists,
+                ini_attributes = exists ? (int?)File.GetAttributes(ini) : null,
+                ini_content = exists ? Convert.ToBase64String(File.ReadAllBytes(ini)) : null
+            };
+        }
+
+        public void Restore(string path)
+        {
+            var file = Path.Combine(path, "desktop.ini");
+            var content = ini_existed ? Convert.FromBase64String(ini_content ?? "") : null;
+            if (File.Exists(file))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+                try { Shell.SetIcon(path, ""); } catch (System.Runtime.InteropServices.COMException) { }
+                if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal);
+            }
+            if (ini_existed)
+            {
+                File.WriteAllBytes(file, content);
+                File.SetAttributes(file, (FileAttributes)(ini_attributes ?? (int)FileAttributes.Normal));
+            }
+            else File.Delete(file);
+            if (folder_attributes.HasValue) File.SetAttributes(path, (FileAttributes)folder_attributes.Value);
+        }
+    }
+
+    internal sealed class Store
+    {
+        public int version { get; set; } = 1;
+        public List<string> folders { get; set; } = new List<string>();
+        public Dictionary<string, Backup> backups { get; set; } = new Dictionary<string, Backup>();
+        static JavaScriptSerializer Json() => new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+        public static Store Read()
+        {
+            if (!File.Exists(Paths.Data)) return new Store();
+            var store = Json().Deserialize<Store>(File.ReadAllText(Paths.Data));
+            if (store == null || store.version != 1 || store.backups == null || store.folders == null)
+                throw new InvalidDataException("无法读取备份文件：" + Paths.Data);
+            return store;
+        }
+        public static void Edit(Action<Store> action)
+        {
+            using (var mutex = new Mutex(false, @"Local\FolderHeat.CSharp.Store"))
+            {
+                try { if (!mutex.WaitOne(15000)) throw new IOException("配色记录正在使用中。"); }
+                catch (AbandonedMutexException) { }
+                try { action(Read()); }
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+        public void Save()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Paths.Data));
+            string tmp = Paths.Data + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, Json().Serialize(this), new UTF8Encoding(false));
+                if (File.Exists(Paths.Data)) File.Replace(tmp, Paths.Data, null);
+                else File.Move(tmp, Paths.Data);
+            }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        }
+    }
+
+    internal static class Engine
+    {
+        static void Apply(string folder, string icon)
+        {
+            string file = Path.Combine(folder, "desktop.ini");
+            byte[] bytes = File.Exists(file) ? File.ReadAllBytes(file) : new byte[0];
+            if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal);
+            if (bytes.Length < 2 || bytes[0] != 255 || bytes[1] != 254)
+            {
+                string text;
+                try { text = new UTF8Encoding(false, true).GetString(bytes); }
+                catch (DecoderFallbackException) { text = Encoding.Default.GetString(bytes); }
+                File.WriteAllText(file, text.TrimStart('\uFEFF'), Encoding.Unicode);
+            }
+            Shell.SetIcon(folder, icon);
+            if (!String.Equals(Shell.Resource(folder), icon + ",0", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("系统没有保存指定图标。");
+            File.SetAttributes(folder, File.GetAttributes(folder) | FileAttributes.ReadOnly);
+            File.SetAttributes(file, FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
+        }
+
+        public static int Change(IEnumerable<string> paths, string color, bool repair = false)
+        {
+            var errors = new List<string>();
+            var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int count = 0;
+            Store.Edit(store =>
+            {
+                var targets = paths ?? store.backups.Values.Select(b => b.display_path).ToArray();
+                foreach (var input in targets.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string path = Paths.Full(input), key = Paths.Key(path);
+                        store.backups.TryGetValue(key, out Backup original);
+                        string selected = repair ? original?.color : color;
+                        if (repair && (selected == null || !Directory.Exists(path))) continue;
+                        if (selected == null && original == null) continue;
+                        if (!Directory.Exists(path)) throw new DirectoryNotFoundException("文件夹不存在，已保留备份。");
+                        string icon = selected == null ? null : Palette.IconFile(selected);
+                        if (repair && String.Equals(Shell.Resource(path), icon + ",0", StringComparison.OrdinalIgnoreCase)) continue;
+                        var previous = Backup.Capture(path);
+                        previous.color = original?.color;
+                        if (original == null)
+                        {
+                            store.backups[key] = previous;
+                            try { store.Save(); } // Persist before changing the folder.
+                            catch { store.backups.Remove(key); throw; }
+                        }
+                        try
+                        {
+                            if (selected == null) { original.Restore(path); store.backups.Remove(key); }
+                            else { Apply(path, icon); store.backups[key].color = selected; }
+                            store.Save();
+                        }
+                        catch
+                        {
+                            store.backups[key] = original ?? previous;
+                            previous.Restore(path);
+                            if (original == null) store.backups.Remove(key);
+                            else original.color = previous.color;
+                            store.Save();
+                            throw;
+                        }
+                        Shell.Changed(path);
+                        var parent = Path.GetDirectoryName(path);
+                        if (parent != null) parents.Add(parent);
+                        count++;
+                    }
+                    catch (Exception e) { errors.Add(input + "：" + e.Message); }
+                }
+            });
+            Shell.Refresh(parents);
+            if (errors.Count > 0) throw new IOException(string.Join(Environment.NewLine, errors));
+            return count;
+        }
+    }
+}

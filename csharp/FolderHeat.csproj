@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>FolderHeat.CSharp</AssemblyName>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>assets/app.ico</ApplicationIcon>
+    <LangVersion>latest</LangVersion>
+    <DebugType>none</DebugType>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms"/>
+    <Reference Include="System.Drawing"/>
+    <Reference Include="System.Web.Extensions"/>
+    <Reference Include="Microsoft.CSharp"/>
+    <EmbeddedResource Include="assets/*.ico" Exclude="assets/app.ico">
+      <LogicalName>%(Filename).ico</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>
