@@ -6,15 +6,13 @@ import sys
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from folderheat import __version__
-from folderheat.coloring import ensure_icons
+from folderheat import APP_ICON, __version__
 
 
 def main():
     if sys.platform != "win32":
         raise SystemExit("请在 Windows 上打包。")
     os.chdir(Path(__file__).resolve().parent)
-    icon = ensure_icons(Path("build/icons"))["blue"].resolve()
     name = "文件夹配色工具"
     subprocess.run(
         [
@@ -30,7 +28,9 @@ def main():
             "--specpath",
             "build",
             "--icon",
-            str(icon),
+            str(APP_ICON),
+            "--add-data",
+            f"{APP_ICON}{os.pathsep}folderheat",
             str(Path("folderheat_launcher.py").resolve()),
         ],
         check=True,

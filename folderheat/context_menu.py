@@ -4,6 +4,7 @@ import sys
 import winreg
 from pathlib import Path
 
+from . import APP_ICON, set_window_icon
 from .coloring import COLOR_ORDER, color_label, ensure_icons, notify_shell
 
 SHELL_ROOT = r"Software\Classes\Directory\shell"
@@ -32,6 +33,7 @@ def choose_color(folder):
 
     window = tk.Tk()
     window.withdraw()
+    set_window_icon(window)
     window.title("文件夹配色")
     window.resizable(False, False)
     window.attributes("-topmost", True)
@@ -140,15 +142,20 @@ def register_context_menu(icon_directory):
         pointer.parent.mkdir(parents=True, exist_ok=True)
         data = Path(sys.executable).parent / "data" / "colored-folders.json"
         pointer.write_text(str(data), encoding="utf-8")
-    _send_to(True, icons["blue"])
+    _send_to(True, _menu_icon())
     notify_shell()
 
 
-def write_palette(root, path, icons, prefix):
+def _menu_icon():
+    # 注册表与快捷方式必须指向持久路径，不能指向 PyInstaller 临时目录。
+    return Path(sys.executable) if getattr(sys, "frozen", False) else APP_ICON
+
+
+def write_palette(root, path, icons, prefix, app_icon=None):
     with winreg.CreateKey(root, path) as key:
         for field, value in (
             ("MUIVerb", MENU_TITLE),
-            ("Icon", str(icons["blue"])),
+            ("Icon", str(app_icon or _menu_icon()) + ",0"),
             ("SubCommands", ""),
             ("Position", "Top"),
         ):
@@ -216,7 +223,11 @@ def system_menu(install):
         shutil.copyfile(sys.executable, exe)
         icons = ensure_icons(directory)
         write_palette(
-            winreg.HKEY_LOCAL_MACHINE, SYSTEM_KEY, icons, f'"{exe}" --system-action'
+            winreg.HKEY_LOCAL_MACHINE,
+            SYSTEM_KEY,
+            icons,
+            f'"{exe}" --system-action',
+            app_icon=exe,
         )
     else:
         _delete_tree(winreg.HKEY_LOCAL_MACHINE, SYSTEM_KEY)

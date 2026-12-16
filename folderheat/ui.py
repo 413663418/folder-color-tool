@@ -3,6 +3,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from . import set_window_icon
 from .coloring import COLOR_ORDER, PALETTE, color_label
 from .context_menu import register_context_menu, unregister_context_menu
 from .folder_picker import pick_folders
@@ -13,6 +14,7 @@ FONT = ("Microsoft YaHei UI", 9)
 class FolderColorApp:
     def __init__(self, window, store, colorizer):
         self.window = window
+        set_window_icon(window)
         self.store = store
         self.colorizer = colorizer
         self.status = tk.StringVar()

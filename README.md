@@ -53,4 +53,4 @@ python -m venv .venv
 .\.venv\Scripts\python.exe package_windows.py
 ```
 
-打包脚本自动生成图标，向 `dist` 输出单文件程序和便携版 ZIP。压缩包只包含程序、README 和许可证。系统级菜单安装需要使用打包版。
+打包脚本使用内置的多尺寸图标，向 `dist` 输出单文件程序和便携版 ZIP。压缩包只包含程序、README 和许可证。系统级菜单安装需要使用打包版。
