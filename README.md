@@ -6,7 +6,7 @@
 
 | 版本 | Windows 下载 | 源码与使用说明 |
 | --- | --- | --- |
-| C# v1.8.0 | [下载便携版 ZIP](https://github.com/413663418/folder-color-tool/releases/download/v1.8.0/FolderHeat-CSharp-v1.8.0.zip) | [C# 版](csharp/README.md) |
+| C# v1.8.1 | [下载便携版 ZIP](https://github.com/413663418/folder-color-tool/releases/download/v1.8.1/FolderHeat-CSharp-v1.8.1.zip) | [C# 版](csharp/README.md) |
 | Python 经典版 | [下载 v0.3.0](https://github.com/413663418/folder-color-tool/releases/tag/v0.3.0) | [Python 源码 v0.3.1](python/README.md) |
 
 **C# 版需要 Windows 10 / 11、.NET Framework 4.8 和可写的 D 盘。** 默认数据目录为 `D:\FolderHeatData\当前用户名`。没有可写 D 盘时，主窗口不会自动改用其他磁盘。Python 经典版支持八色配色和还原，使用程序旁的 `data` 目录。
@@ -21,11 +21,15 @@
 
 ## 图片编辑器
 
-![图片编辑器展示探头模式、文件夹底色与三个缩略尺寸](docs/screenshots/editor.png)
+**v1.8.1 将探头模式简化为单夹层。** 去掉中间挡板和白色纸边后，主体直接从后板与前盖之间露出。贴纸、封面和原图模式保持不变。
 
-探头模式让主体从文件夹中露出，贴纸模式将图片贴在正面，封面模式将图片铺在前盖上。原图模式保留整张图片。拖动预览调整位置，滚轮缩放，展开 **精细调整** 可使用滑块。
+升级不会自动替换已生成的图标。想把旧图标改成单夹层，请选中目标，点击 **换图片…**，重新选择原始图片，选 **探头** 并点击 **应用**。
 
-## v1.8.0 的菜单
+![图片编辑器展示单夹层探头模式、文件夹底色与三个缩略尺寸](docs/screenshots/editor.png)
+
+贴纸模式将图片贴在正面，封面模式将图片铺在前盖上。原图模式保留整张图片。拖动预览调整位置，滚轮缩放，展开 **精细调整** 可使用滑块。
+
+## 常用菜单
 
 | 更多 | 数据与备份 |
 | --- | --- |

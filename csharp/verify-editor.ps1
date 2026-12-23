@@ -85,7 +85,17 @@ for($i=0;$i -lt 4;$i++) {
         if($sliders[1].Value -ne 9 -or $sliders[2].Value -ne -4){throw 'position'}
         ($form.Controls | Where-Object Text -eq '重置位置和大小').PerformClick()
         if($sliders[0].Value -ne 100 -or $sliders[1].Value -or $sliders[2].Value){throw 'reset'}
-        if($i -eq 0){ Save-EditorView 'window.png' }
+        if($i -eq 0){
+            Save-EditorView 'window.png'
+            # The unobstructed left edge must be a single gradient above the front cover.
+            $frame = (Get-EditorField 'preview').Image
+            $previous = $frame.GetPixel(80,120)
+            foreach($y in 121..294){
+                $pixel = $frame.GetPixel(80,$y)
+                if([Math]::Abs($pixel.B-$previous.B) -gt 5 -or $pixel.A -ne 255){throw 'extra layer in peek mode'}
+                $previous = $pixel
+            }
+        }
         (Get-EditorField 'preview').Image.Save((Join-Path $out "sample-$i.png"),[Drawing.Imaging.ImageFormat]::Png)
         $form.AcceptButton.PerformClick()
         if($form.DialogResult -ne 'OK' -or !$form.Result) {throw 'apply'}

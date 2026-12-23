@@ -129,23 +129,30 @@ namespace FolderHeat
                 var light = Blend(tint, Color.White, .42f);
                 var dark = Blend(tint, Color.FromArgb(80, 36, 10), .28f);
                 using (var back = Back())
+                    PaintLayer(g, back, light, dark);
+
+                if (peek)
+                {
+                    // Only the back and the low front cover enclose the subject.
+                    var state = g.Save();
+                    g.SetClip(new Rectangle(13, 0, 230, 151));
+                    DrawSubject(g, image, rect, cutout, false);
+                    g.Restore(state);
+                    using (var front = Front(151, 14))
+                        PaintLayer(g, front, light, tint);
+                    return canvas;
+                }
+
                 using (var front = Front(86, 10))
                 using (var lip = Front(74, 19))
                 {
-                    PaintLayer(g, back, light, dark);
                     PaintLayer(g, lip, Color.White, Color.FromArgb(221, 227, 238));
-                    PaintLayer(g, front, light, peek ? dark : tint);
+                    PaintLayer(g, front, light, tint);
                     var state = g.Save();
-                    if (peek) g.SetClip(new Rectangle(13, 0, 230, 160));
-                    else g.SetClip(front);
+                    g.SetClip(front);
                     if (cover) g.DrawImage(image, rect);
-                    else DrawSubject(g, image, rect, cutout, !peek);
+                    else DrawSubject(g, image, rect, cutout, true);
                     g.Restore(state);
-                    if (peek)
-                    {
-                        using (var pocket = Front(151, 14))
-                            PaintLayer(g, pocket, light, tint);
-                    }
                     if (cover)
                         using (var pen = new Pen(tint, 3f)) g.DrawPath(pen, front);
                 }
