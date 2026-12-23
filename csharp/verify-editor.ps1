@@ -59,6 +59,20 @@ for($i=0;$i -lt 4;$i++) {
             if((Get-EditorField 'tint') -ne 4) {throw 'color'}
             $colors[2].PerformClick()
         } elseif ($colors[1].Enabled) { throw 'original color' }
+        $toggle = Get-EditorField 'toggle'
+        if($sliders[0].Visible){throw 'should start collapsed'}
+        $toggle.PerformClick()
+        if(!$sliders[0].Visible){throw 'expand'}
+        if($i -eq 1){Save-EditorView 'fine.png'}
+        $toggle.PerformClick()
+        if($sliders[0].Visible){throw 'collapse'}
+        $form.Activate()
+        $point=(Get-EditorField 'preview').PointToScreen([Drawing.Point]::new(32,32))
+        $m=[Windows.Forms.Message]::Create($form.Handle,0x20a,[IntPtr](120 -shl 16),[IntPtr](($point.Y -shl 16) -bor ($point.X -band 65535)))
+        if ($form.ContainsFocus) {
+            if(!$form.PreFilterMessage([ref]$m) -or $sliders[0].Value -ne 105){throw 'mouse wheel'}
+            if($i -eq 0){'wheel OK'}
+        }
         $sliders[0].Value = 125
         $box = Get-EditorField 'preview'
         foreach ($event in 'OnMouseDown','OnMouseMove','OnMouseUp'){

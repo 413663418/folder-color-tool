@@ -95,107 +95,147 @@ namespace FolderHeat
 
     internal sealed class MainForm : AppForm
     {
-        readonly ListView list = new ListView
-        {
-            View = View.Details,
-            MultiSelect = true,
-            FullRowSelect = true,
-            HideSelection = false,
-            BorderStyle = BorderStyle.FixedSingle,
-            AllowDrop = true
-        };
+        readonly FolderList list = new FolderList();
+        readonly Panel actions = new Panel();
+        readonly Label count = new Label { ForeColor = Color.SlateGray, TextAlign = ContentAlignment.MiddleLeft };
+        readonly Label chosen = new Label { TextAlign = ContentAlignment.MiddleLeft };
+        readonly ContextMenuStrip more = new ContextMenuStrip();
+        readonly ContextMenuStrip row = new ContextMenuStrip();
+        readonly ToolTip tips = new ToolTip();
+        bool loading;
         readonly Label status = new Label { AutoEllipsis = true };
         string[] Selected => list.SelectedItems.Cast<ListViewItem>().Select(i => (string)i.Tag).ToArray();
         readonly ComboBox filter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly Timer sync = new Timer { Interval = 650 };
         DateTime lastWrite;
-        int colored, total;
+        int total;
 
         public MainForm()
         {
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(960, 620);
-            MinimumSize = new Size(882, 500);
-            Controls.Add(new Label { Left = 20, Top = 14, Width = 284, Height = 36, Text = Text, Font = new Font(Font.FontFamily, 16, FontStyle.Bold) });
-            Controls.Add(new Label { Left = 22, Top = 55, Width = 570, Height = 24, Text = "拖入文件夹，或按住 Ctrl / Shift 多选。选中后点击色块或选择图片来更换图标。" });
+            ClientSize = new Size(868, 526);
+            MinimumSize = new Size(748, 420);
+            BackColor = Color.White;
+            var right = AnchorStyles.Top | AnchorStyles.Right;
+            Controls.Add(new Label { Left = 22, Top = 18, Width = 143, Height = 38, Text = "文件夹配色",
+                TextAlign = ContentAlignment.MiddleLeft, Font = new Font(Font.FontFamily, 15, FontStyle.Bold) });
+            count.SetBounds(165, 19, 245, 38);
+            Controls.Add(count);
+            var add = ButtonAt(this, "＋ 添加文件夹", 524, 19, 132, () => Add(FolderPicker.Select(this)), 38);
+            add.Anchor = right;
+            add.BackColor = Color.FromArgb(48, 93, 204);
+            add.ForeColor = Color.White;
+            add.FlatAppearance.BorderSize = 0;
             filter.Items.AddRange(new object[] { "全部", "已配色", "自定义图片", "未设置" });
             filter.SelectedIndex = 0;
             filter.AccessibleName = "筛选图标";
-            filter.SetBounds(810, 54, 130, 30);
-            filter.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            filter.SelectedIndexChanged += (s, e) => Run(() => Reload());
+            filter.SetBounds(670, 25, 112, 30);
+            filter.Anchor = right;
+            filter.SelectedIndexChanged += (s, e) => Run(() => Reload(Array.Empty<string>()));
             Controls.Add(filter);
-            ButtonAt(this, "添加文件夹…", 20, 88, 120, () => Add(FolderPicker.Select(this)));
-            ButtonAt(this, "从列表移除", 148, 88, 102, Remove);
-            ButtonAt(this, "打开文件夹", 258, 88, 100, Open);
-            ButtonAt(this, "刷新", 366, 88, 68, () => Reload());
-            ButtonAt(this, "添加到右键菜单", 620, 88, 126, () => SetMenu(true)).Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            ButtonAt(this, "移除右键菜单", 754, 88, 116, () => SetMenu(false)).Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            var system = ButtonAt(this, "系统 ▾", 878, 88, 62, () => { });
-            system.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            ButtonAt(this, "图片缓存…", 830, 16, 110, () => PictureCache.Manage(this)).Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            var dataButton = ButtonAt(this, "数据 ▾", 732, 16, 90, () => { });
-            dataButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            var tools = new ContextMenuStrip();
-            tools.Items.Add("打开数据目录", null, (s, e) => Run(() => Process.Start(DataFiles.Root)));
-            tools.Items.Add("检查图标与记录…", null, (s, e) => Run(() =>
+            var options = ButtonAt(this, "•••", 794, 19, 50, () => { }, 38);
+            options.AccessibleName = "更多";
+            options.Anchor = right;
+            tips.SetToolTip(options, "更多操作与设置");
+            options.Click += (s, e) => more.Show(options, new Point(options.Width, options.Height),
+                ToolStripDropDownDirection.BelowLeft);
+            var menus = new ToolStripMenuItem("右键菜单");
+            menus.DropDownItems.Add("为当前账户添加", null, (s, e) => Run(() => SetMenu(true)));
+            menus.DropDownItems.Add("移除当前账户菜单", null, (s, e) => Run(() => SetMenu(false)));
+            menus.DropDownItems.Add(new ToolStripSeparator());
+            menus.DropDownItems.Add("安装 / 更新系统菜单…", null, (s, e) => Run(() => SystemMenu(true)));
+            menus.DropDownItems.Add("移除系统菜单 / 恢复原菜单…", null, (s, e) => Run(() => SystemMenu(false)));
+            more.Items.Add(menus);
+            var tools = new ToolStripMenuItem("数据与备份");
+            tools.DropDownItems.Add("打开数据目录", null, (s, e) => Run(() => Process.Start(DataFiles.Root)));
+            tools.DropDownItems.Add("检查图标与记录…", null, (s, e) => Run(() =>
                 MessageBox.Show(this, DataFiles.Check(true), "数据检查")));
-            tools.Items.Add("修复所选图标…", null, (s, e) => Run(() =>
+            tools.DropDownItems.Add("导出备份…", null, (s, e) => Run(ExportData));
+            tools.DropDownItems.Add("导入并合并备份…", null, (s, e) => Run(ImportData));
+            more.Items.Add(tools);
+            more.Items.Add("图片缓存…", null, (s, e) => Run(() => PictureCache.Manage(this)));
+            more.Items.Add("刷新列表", null, (s, e) => Run(() => Reload()));
+            more.Items.Add(new ToolStripSeparator());
+            more.Items.Add("还原全部图标…", null, (s, e) => Run(ClearAll)).ForeColor = Color.Firebrick;
+
+            row.Items.Add("打开文件夹", null, (s, e) => Run(Open));
+            row.Items.Add("修复所选图标…", null, (s, e) => Run(() =>
             {
                 var paths = RequireSelection();
                 if (MessageBox.Show(this, "按记录重新设置所选文件夹的图标？会替换当前图标。", "修复图标",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                int count = Engine.Change(paths, null, true);
+                int repaired = Engine.Change(paths, null, true);
                 Reload(paths);
-                status.Text = $"已修复 {count} 个图标。";
+                MessageBox.Show(this, $"已修复 {repaired} 个图标。", "修复图标");
             }));
-            tools.Items.Add("导出备份…", null, (s, e) => Run(ExportData));
-            tools.Items.Add("导入并合并备份…", null, (s, e) => Run(ImportData));
-            dataButton.Click += (s, e) => tools.Show(dataButton, 0, dataButton.Height);
-            var menu = new ContextMenuStrip();
-            menu.Items.Add("安装 / 更新系统菜单…", null, (s, e) => Run(() => SystemMenu(true)));
-            menu.Items.Add("移除系统菜单 / 恢复原菜单…", null, (s, e) => Run(() => SystemMenu(false)));
-            system.Click += (s, e) => menu.Show(system, 0, system.Height);
-            list.SetBounds(20, 136, 920, 296);
+            row.Items.Add(new ToolStripSeparator());
+            row.Items.Add("从列表移除", null, (s, e) => Run(Remove));
+            row.Opening += (s, e) => e.Cancel = list.SelectedItems.Count == 0;
+            list.ContextMenuStrip = row;
+            list.SetBounds(14, 76, 840, 358);
             list.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
-            list.Columns.Add("图标", 90); list.Columns.Add("文件夹", 650); list.Columns.Add("状态", 140);
-            list.Resize += (s, e) => list.Columns[1].Width = Math.Max(140, list.ClientSize.Width - list.Columns[0].Width - list.Columns[2].Width - 22);
             list.SelectedIndexChanged += (s, e) => UpdateStatus();
             list.DoubleClick += (s, e) => Run(Open);
             list.KeyDown += (s, e) =>
             {
                 if (e.Control && e.KeyCode == Keys.A) { foreach (ListViewItem item in list.Items) item.Selected = true; e.Handled = true; }
-                if (e.KeyCode == Keys.Enter) Run(Open);
+                if (e.KeyCode == Keys.Enter && list.SelectedItems.Count > 0) Run(Open);
             };
             list.DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
             list.DragDrop += (s, e) => Run(() => Add(((string[])e.Data.GetData(DataFormats.FileDrop)).Where(Directory.Exists)));
             Controls.Add(list);
-            var footer = new Panel { Left = 20, Top = 448, Width = 920, Height = 165, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            var footer = new Panel { Left = 0, Top = 446, Width = 868, Height = 80,
+                BackColor = Color.FromArgb(247, 249, 253),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
             Controls.Add(footer);
-            footer.Controls.Add(new Label { Text = "为所选文件夹设置图标", Width = 400, Height = 24 });
-            Swatches(footer, 0, 26, 8, 86, Apply);
-            ButtonAt(footer, "选择图片…", 0, 84, 120, () =>
+            footer.Paint += (s, e) => e.Graphics.DrawLine(Pens.Gainsboro, 0, 0, footer.Width, 0);
+            status.SetBounds(24, 24, 814, 30);
+            status.ForeColor = Color.SlateGray;
+            status.TextAlign = ContentAlignment.MiddleLeft;
+            status.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            footer.Controls.Add(status);
+            actions.SetBounds(20, 8, 828, 62);
+            actions.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            footer.Controls.Add(actions);
+            chosen.SetBounds(4, 12, 98, 38);
+            actions.Controls.Add(chosen);
+            for (int i = 0; i < Palette.Names.Length; i++)
+            {
+                string name = Palette.Names[i];
+                var dot = new ColorDot(i);
+                dot.SetBounds(104 + i * 41, 11, 38, 38);
+                dot.Click += (s, e) => Run(() => Apply(name));
+                tips.SetToolTip(dot, dot.AccessibleName);
+                actions.Controls.Add(dot);
+            }
+            ButtonAt(actions, "换图片…", 606, 11, 106, () =>
             {
                 var paths = RequireSelection();
                 var file = PictureIcon.Pick(this);
                 if (file == null) return;
                 try { Engine.Change(paths, null, picture: file); } finally { Reload(paths); }
-            });
-            ButtonAt(footer, "还原所选图标", 130, 84, 120, () => Apply(null));
-            ButtonAt(footer, "还原全部图标", 260, 84, 120, ClearAll);
-            footer.Controls.Add(new Label { Text = "选图后可预览、拖动并调整文件夹样式。", Left = 400, Top = 92, Width = 410 });
-            status.SetBounds(0, 133, 800, 26);
-            footer.Controls.Add(status);
+            }, 38).Anchor = right;
+            var restore = ButtonAt(actions, "还原所选", 724, 11, 100, () => Apply(null), 38);
+            restore.Anchor = right;
+            restore.FlatAppearance.BorderSize = 0;
+            restore.BackColor = footer.BackColor;
+            restore.ForeColor = Color.FromArgb(61, 85, 119);
+            KeyPreview = true;
+            KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Escape && !filter.DroppedDown) list.SelectedItems.Clear();
+                if (e.KeyCode == Keys.F5) Run(() => Reload());
+            };
             Reload();
 
             sync.Tick += (s, e) => SyncChanges();
             Activated += (s, e) => SyncChanges();
-            Disposed += (s, e) => sync.Dispose();
+            Disposed += (s, e) => { sync.Dispose(); more.Dispose(); row.Dispose(); tips.Dispose(); };
             sync.Start();
             Shown += (s, e) => Run(() =>
             {
                 string warning = DataFiles.Check(false);
-                if (warning.Length > 0) status.Text = warning;
+                if (warning.Length > 0) status.Text = warning.Replace("「数据」", "「更多 → 数据与备份」");
             });
         }
 
@@ -206,7 +246,7 @@ namespace FolderHeat
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 DataFiles.Export(dialog.FileName);
-                status.Text = "已导出 " + dialog.FileName;
+                MessageBox.Show(this, "已导出 " + dialog.FileName, "数据与备份");
             }
         }
 
@@ -221,7 +261,7 @@ namespace FolderHeat
                 int count = DataFiles.Import(dialog.FileName);
                 filter.SelectedIndex = 0;
                 Reload();
-                MessageBox.Show(this, $"新增 {count} 条图标记录。需要应用时，请选中对应项目并使用「数据 → 修复所选图标」。",
+                MessageBox.Show(this, $"新增 {count} 条图标记录。需要应用时，请选中对应项目并使用右键菜单中的「修复所选图标」。",
                     "导入完成");
             }
         }
@@ -235,7 +275,17 @@ namespace FolderHeat
             catch (Exception ex) { status.Text = "同步失败，稍后重试。" + ex.Message; }
         }
 
-        void UpdateStatus() => status.Text = $"共 {total} 个文件夹    显示 {list.Items.Count} 个    已设置 {colored} 个    已选 {list.SelectedItems.Count} 个";
+        void UpdateStatus()
+        {
+            if (loading) return;
+            int n = list.SelectedItems.Count;
+            count.Text = filter.SelectedIndex == 0 ? $"{total} 个" : $"{list.Items.Count} / {total} 个";
+            chosen.Text = $"已选 {n} 项";
+            status.Text = "勾选文件夹即可换色、换图片或还原。双击打开，右键查看更多操作。";
+            actions.Visible = n > 0;
+            status.Visible = n == 0;
+        }
+
         void Reload(IEnumerable<string> selection = null)
         {
             var selected = new HashSet<string>(selection ?? Selected, StringComparer.OrdinalIgnoreCase);
@@ -243,10 +293,12 @@ namespace FolderHeat
             var data = Store.ForDisplay();
             total = data.folders.Count;
             var top = list.TopItem?.Tag as string;
+            loading = true;
             list.BeginUpdate();
             try
             {
-                list.Items.Clear(); colored = 0;
+                list.Items.Clear();
+                list.ResetIcons();
                 foreach (string path in data.folders)
                 {
                     data.backups.TryGetValue(Paths.Key(path), out Backup record);
@@ -256,20 +308,19 @@ namespace FolderHeat
                         (filter.SelectedIndex == 2 && !picture) ||
                         (filter.SelectedIndex == 3 && (i >= 0 || picture))) continue;
                     bool exists = Directory.Exists(path);
-                    if (picture || i >= 0) colored++;
-                    var item = new ListViewItem(new[] { picture ? "图片" : i < 0 ? "—" : Palette.Labels[i], path, !exists ? "文件夹不存在" : picture ? "自定义图片" : i < 0 ? "未设置" : "已着色" });
+                    string label = !exists ? "文件夹不存在" : picture ? "自定义图片" :
+                        i < 0 ? "未设置" : Palette.Labels[i] + "色";
+                    var item = new ListViewItem(new DirectoryInfo(path).Name) { ToolTipText = label };
                     item.Tag = path;
-                    item.UseItemStyleForSubItems = false;
-                    if (i >= 0 && exists)
-                    {
-                        item.BackColor = Color.FromArgb(unchecked((int)0xff000000) | Palette.Colors[i]);
-                        item.ForeColor = i == 2 ? Color.Black : Color.White;
-                    }
+                    item.ImageKey = picture || i >= 0 ? record.color : "yellow";
                     list.Items.Add(item);
                     item.Selected = selected.Contains(path);
                 }
             }
-            finally { list.EndUpdate(); }
+            finally { list.EndUpdate(); loading = false; }
+            list.EmptyText = total == 0 ? "拖入文件夹，或点击上方「添加文件夹」" : "当前筛选下没有文件夹";
+            list.FitColumn();
+            list.Invalidate();
             if (top != null && list.IsHandleCreated)
             {
                 var row = list.Items.Cast<ListViewItem>().FirstOrDefault(x => (string)x.Tag == top);
@@ -330,12 +381,12 @@ namespace FolderHeat
         void SetMenu(bool enabled)
         {
             Menus.User(enabled);
-            status.Text = enabled ? "已设置当前用户菜单及“发送到”色板。" : "已移除当前用户入口。系统级菜单请从“系统”管理。";
+            MessageBox.Show(this, enabled ? "已设置当前用户菜单及“发送到”色板。" : "已移除当前用户入口。系统级菜单请从“更多 → 右键菜单”管理。", "右键菜单");
         }
         void SystemMenu(bool enabled)
         {
             Menus.RequestSystem(enabled);
-            status.Text = enabled ? "系统级右键菜单已安装。" : "已移除 C# 系统菜单，有旧菜单时已还原。";
+            MessageBox.Show(this, enabled ? "系统级右键菜单已安装。" : "已移除 C# 系统菜单，有旧菜单时已还原。", "右键菜单");
         }
     }
 }

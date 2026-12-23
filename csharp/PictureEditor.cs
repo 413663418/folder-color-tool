@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace FolderHeat
 {
-    internal sealed class PictureEditor : AppForm
+    internal sealed class PictureEditor : AppForm, IMessageFilter
     {
         readonly Image source;
         readonly Bitmap sample;
@@ -16,7 +16,9 @@ namespace FolderHeat
         readonly Button[] modes = new Button[4], colors = new Button[8];
         readonly TrackBar[] sliders = new TrackBar[3];
         readonly Label[] numbers = new Label[3];
-        readonly Label hint, tintTitle;
+        readonly Label hint, tintTitle, zoomValue;
+        readonly Panel fine = new Panel { Visible = false };
+        readonly Button toggle;
         readonly Color accent = Color.FromArgb(41, 85, 198);
         PictureMode mode;
         int tint = 2;
@@ -42,14 +44,16 @@ namespace FolderHeat
                     if (sample.GetPixel(x, y).A < 32) { cutout = true; break; }
 
             Text = "编辑文件夹图标";
-            ClientSize = new Size(762, 474);
+            ClientSize = new Size(740, 406);
+            BackColor = Color.White;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             AutoScroll = true;
             Caption("实时预览", 24, 16, 104);
-            Caption("拖动图片调整位置", 150, 16, 160).TextAlign = ContentAlignment.MiddleRight;
-            preview.SetBounds(24, 50, 288, 288);
+            Caption("拖动移位 · 滚轮缩放", 126, 16, 164).TextAlign = ContentAlignment.MiddleRight;
+            preview.SetBounds(24, 50, 266, 266);
+            preview.BackColor = Color.FromArgb(246, 248, 252);
             Controls.Add(preview);
             preview.MouseDown += (s, e) =>
             {
@@ -65,67 +69,77 @@ namespace FolderHeat
                     offset.Y + (e.Y - start.Y) * 256 / preview.Height);
             };
             preview.MouseUp += (s, e) => preview.Capture = false;
-            preview.MouseWheel += (s, e) => AdjustZoom(e.Delta);
+            Shown += (s, e) => Application.AddMessageFilter(this);
             for (int i = 0; i < small.Length; i++)
             {
                 int size = new[] { 64, 32, 16 }[i];
-                int center = 72 + i * 96;
+                int center = 68 + i * 88;
                 var box = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom };
-                box.SetBounds(center - size / 2, 385 - size / 2, size, size);
+                box.SetBounds(center - size / 2, 351 - size / 2, size, size);
                 small[i] = box;
                 Controls.Add(box);
-                Caption(size + " px", center - 40, 422, 80).TextAlign = ContentAlignment.MiddleCenter;
+                Caption(size + " px", center - 40, 374, 80).TextAlign = ContentAlignment.MiddleCenter;
             }
 
-            Caption("图标样式", 342, 16, 180);
+            Caption("图标样式", 320, 16, 180);
+            zoomValue = Caption("", 602, 16, 112);
+            zoomValue.TextAlign = ContentAlignment.MiddleRight;
+            zoomValue.ForeColor = Color.SlateGray;
             var titles = new[] { "探头", "贴纸", "封面", "原图" };
             for (int i = 0; i < modes.Length; i++)
             {
                 int index = i;
-                modes[i] = ButtonAt(this, titles[i], 342 + i * 101, 50, 94, () =>
+                modes[i] = ButtonAt(this, titles[i], 320 + i * 101, 50, 94, () =>
                 {
                     mode = (PictureMode)index;
                     UpdateButtons();
                     RenderPreview();
                 }, 38);
             }
-            hint = Caption("", 342, 94, 396, 28);
-            tintTitle = Caption("文件夹颜色", 342, 128, 396);
+            hint = Caption("", 320, 94, 396, 28);
+            tintTitle = Caption("文件夹颜色", 320, 128, 396);
             for (int i = 0; i < colors.Length; i++)
             {
                 int index = i;
-                var b = ButtonAt(this, "", 342 + i * 50, 158, 44, () =>
+                var b = new ColorDot(i);
+                b.SetBounds(320 + i * 50, 156, 42, 42);
+                b.Click += (s, e) =>
                 {
                     tint = index;
                     UpdateButtons();
                     RenderPreview();
-                }, 34);
-                b.AccessibleName = Palette.Labels[i] + "色";
-                b.BackColor = FolderArt.Tint(i);
-                b.ForeColor = i == 2 ? Color.DarkSlateGray : Color.White;
-                b.FlatAppearance.BorderSize = 0;
+                };
                 colors[i] = b;
+                Controls.Add(b);
             }
 
+            toggle = ButtonAt(this, "▸  精细调整", 320, 218, 110, ToggleFine);
+            toggle.FlatAppearance.BorderSize = 0;
+            toggle.TextAlign = ContentAlignment.MiddleLeft;
+            var reset = ButtonAt(this, "重置位置和大小", 564, 218, 152, () => SetTransform(100, 0, 0));
+            reset.FlatAppearance.BorderSize = 0;
+            reset.ForeColor = accent;
+            fine.SetBounds(320, 256, 396, 123);
+            Controls.Add(fine);
             for (int i = 0; i < 3; i++)
             {
-                int y = 216 + i * 51;
+                int y = i * 39;
                 string label = new[] { "缩放", "水平", "垂直" }[i];
-                Caption(label, 342, y, 50, 34);
+                fine.Controls.Add(Caption(label, 0, y, 50, 34));
                 var slider = new TrackBar { Minimum = i == 0 ? 20 : -128, Maximum = i == 0 ? 300 : 128,
                     Value = i == 0 ? 100 : 0, TickStyle = TickStyle.None, SmallChange = 1,
                     LargeChange = 10, AutoSize = false, AccessibleName = label };
-                slider.SetBounds(396, y + 4, 276, 32);
+                slider.SetBounds(54, y + 4, 276, 32);
                 sliders[i] = slider;
-                Controls.Add(slider);
-                numbers[i] = Caption("", 675, y, 60, 32);
+                fine.Controls.Add(slider);
+                numbers[i] = Caption("", 331, y, 60, 32);
+                fine.Controls.Add(numbers[i]);
                 numbers[i].TextAlign = ContentAlignment.MiddleRight;
                 slider.ValueChanged += (s, e) => { if (!updating) RenderPreview(); };
             }
 
-            ButtonAt(this, "重置位置和大小", 342, 402, 138, () => SetTransform(100, 0, 0), 40);
-            CancelButton = ButtonAt(this, "取消", 526, 402, 92, () => DialogResult = DialogResult.Cancel, 40);
-            var apply = ButtonAt(this, "应用", 628, 402, 110, () =>
+            CancelButton = ButtonAt(this, "取消", 504, 330, 92, () => DialogResult = DialogResult.Cancel, 40);
+            var apply = ButtonAt(this, "应用", 606, 330, 110, () =>
             {
                 Result = PictureIcon.Encode(IsPlain ? source : preview.Image);
                 DialogResult = DialogResult.OK;
@@ -133,9 +147,35 @@ namespace FolderHeat
             apply.BackColor = accent;
             apply.ForeColor = Color.White;
             apply.FlatAppearance.BorderSize = 0;
+            ((Button)CancelButton).Anchor = apply.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             AcceptButton = apply;
             UpdateButtons();
             RenderPreview();
+        }
+
+        void ToggleFine()
+        {
+            bool expand = !fine.Visible;
+            int change = fine.Height + 10;
+            if (!expand) fine.Hide();
+            Height += expand ? change : -change;
+            toggle.Text = expand ? "▾  精细调整" : "▸  精细调整";
+            if (expand)
+            {
+                fine.Show();
+                var screen = Screen.FromControl(this).WorkingArea;
+                Top = Math.Max(screen.Top, Math.Min(Top, screen.Bottom - Height));
+            }
+        }
+
+        // Wheel messages typically target the focused button, not the non-focusable preview.
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x020A || !Visible || !ContainsFocus) return false;
+            var point = new Point((short)m.LParam.ToInt32(), (short)(m.LParam.ToInt32() >> 16));
+            if (!preview.ClientRectangle.Contains(preview.PointToClient(point))) return false;
+            AdjustZoom((short)(m.WParam.ToInt64() >> 16));
+            return true;
         }
 
         Size Fit(int side)
@@ -193,6 +233,7 @@ namespace FolderHeat
         {
             for (int i = 0; i < sliders.Length; i++)
                 numbers[i].Text = sliders[i].Value + (i == 0 ? "%" : "");
+            zoomValue.Text = "缩放  " + numbers[0].Text;
             var frame = FolderArt.Render(sample, cutout, mode, tint, sliders[0].Value, sliders[1].Value, sliders[2].Value);
             var old = preview.Image;
             preview.Image = frame;
@@ -216,6 +257,7 @@ namespace FolderHeat
         {
             if (disposing)
             {
+                Application.RemoveMessageFilter(this);
                 sample?.Dispose();
                 preview.Image?.Dispose();
                 foreach (var box in small) box?.Image?.Dispose();
