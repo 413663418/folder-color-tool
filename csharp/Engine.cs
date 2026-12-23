@@ -14,8 +14,9 @@ namespace FolderHeat
         public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FolderHeat");
         public static readonly string Exe = Assembly.GetExecutingAssembly().Location;
         public static readonly string Pointer = Path.Combine(Home, "portable-store.txt");
-        public static string Icons = Path.Combine(Home, "icons");
-        public static string Data = Path.Combine(Path.GetDirectoryName(Exe), "data", "colored-folders.json");
+        public static readonly string Fixed = Path.Combine(@"D:\FolderHeatData", Environment.UserName);
+        public static string Icons = Path.Combine(Fixed, "icons");
+        public static string Data = Path.Combine(Fixed, DataFiles.Name);
         public static string Full(string input)
         {
             var path = Path.GetFullPath(input);
@@ -60,6 +61,7 @@ namespace FolderHeat
     {
         public string display_path { get; set; }
         public string color { get; set; }
+        public bool hidden_from_list { get; set; }
         public bool ini_existed { get; set; }
         public string ini_content { get; set; }
         public int? ini_attributes { get; set; }
@@ -103,6 +105,7 @@ namespace FolderHeat
 
     internal sealed class Store
     {
+        public List<string> restored_pictures { get; set; } = new List<string>();
         public int version { get; set; } = 1;
         public List<string> folders { get; set; } = new List<string>();
         public Dictionary<string, Backup> backups { get; set; } = new Dictionary<string, Backup>();
@@ -111,11 +114,40 @@ namespace FolderHeat
         public static Store Read()
         {
             if (!File.Exists(Paths.Data)) return new Store();
-            var store = Json().Deserialize<Store>(File.ReadAllText(Paths.Data));
-            if (store == null || store.version != 1 || store.backups == null || store.folders == null)
+            using (var stream = File.Open(Paths.Data, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            using (var reader = new StreamReader(stream))
+                return Parse(reader.ReadToEnd());
+        }
+        public static Store Parse(string text)
+        {
+            var store = Json().Deserialize<Store>(text);
+            if (store == null || store.version != 1 || store.backups == null || store.folders == null || store.restored_pictures == null)
                 throw new InvalidDataException("无法读取备份文件：" + Paths.Data);
             return store;
         }
+        // Older menu versions only wrote backups. Merge once, respecting explicit removals.
+        bool IncludeRecordedFolders()
+        {
+            var seen = new HashSet<string>(folders.Select(Paths.Key), StringComparer.OrdinalIgnoreCase);
+            int before = folders.Count;
+            foreach (var record in backups.Values)
+                if (!record.hidden_from_list && record.color != null && seen.Add(Paths.Key(record.display_path)))
+                    folders.Add(record.display_path);
+            return folders.Count != before;
+        }
+
+        public static Store ForDisplay()
+        {
+            var snapshot = Read();
+            if (!snapshot.IncludeRecordedFolders()) return snapshot;
+            Edit(latest =>
+            {
+                if (latest.IncludeRecordedFolders()) latest.Save();
+                snapshot = latest;
+            });
+            return snapshot;
+        }
+
         public static void Edit(Action<Store> action)
         {
             using (var mutex = new Mutex(false, @"Local\FolderHeat.CSharp.Store"))
@@ -126,8 +158,16 @@ namespace FolderHeat
                 finally { mutex.ReleaseMutex(); }
             }
         }
+        bool snapshotTaken;
+        public void BeforeChange()
+        {
+            if (snapshotTaken) return;
+            DataFiles.Snapshot();
+            snapshotTaken = true;
+        }
         public void Save()
         {
+            BeforeChange();
             Directory.CreateDirectory(Path.GetDirectoryName(Paths.Data));
             string tmp = Paths.Data + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -161,13 +201,20 @@ namespace FolderHeat
             File.SetAttributes(file, FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
         }
 
-        public static int Change(IEnumerable<string> paths, string color, bool repair = false)
+        public static int Change(IEnumerable<string> paths, string color, bool repair = false, string imagePath = null)
         {
             var errors = new List<string>();
             var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int count = 0;
             Store.Edit(store =>
             {
+                // Import and collect under the same lock as the folder update.
+                if (imagePath != null)
+                {
+                    store.BeforeChange();
+                    color = PictureIcon.Import(imagePath);
+                }
+                var released = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var targets = paths ?? store.backups.Values.Select(b => b.display_path).ToArray();
                 foreach (var input in targets.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
@@ -179,10 +226,14 @@ namespace FolderHeat
                         if (repair && (selected == null || !Directory.Exists(path))) continue;
                         if (selected == null && original == null) continue;
                         if (!Directory.Exists(path)) throw new DirectoryNotFoundException("文件夹不存在，已保留备份。");
-                        string icon = selected == null ? null : Palette.IconFile(selected);
+                        string icon = selected == null ? null :
+                            PictureIcon.IsPicture(selected) ? PictureIcon.Resolve(selected) : Palette.IconFile(selected);
                         if (repair && String.Equals(Shell.Resource(path), icon + ",0", StringComparison.OrdinalIgnoreCase)) continue;
+                        store.BeforeChange();
                         var previous = Backup.Capture(path);
                         previous.color = original?.color;
+                        bool wasHidden = original?.hidden_from_list ?? false;
+                        bool appended = false;
                         if (original == null)
                         {
                             store.backups[key] = previous;
@@ -191,12 +242,29 @@ namespace FolderHeat
                         }
                         try
                         {
-                            if (selected == null) { original.Restore(path); store.backups.Remove(key); }
-                            else { Apply(path, icon); store.backups[key].color = selected; }
+                            if (selected == null)
+                            {
+                                original.Restore(path);
+                                PictureCache.ProtectRestored(store, original);
+                                store.backups.Remove(key);
+                            }
+                            else
+                            {
+                                Apply(path, icon);
+                                store.backups[key].color = selected;
+                                if (!repair)
+                                {
+                                    store.backups[key].hidden_from_list = false;
+                                    appended = !store.folders.Contains(path, StringComparer.OrdinalIgnoreCase);
+                                    if (appended) store.folders.Add(path);
+                                }
+                            }
                             store.Save();
                         }
                         catch
                         {
+                            if (appended) store.folders.RemoveAt(store.folders.Count - 1);
+                            if (original != null) original.hidden_from_list = wasHidden;
                             store.backups[key] = original ?? previous;
                             previous.Restore(path);
                             if (original == null) store.backups.Remove(key);
@@ -204,6 +272,9 @@ namespace FolderHeat
                             store.Save();
                             throw;
                         }
+                        if (PictureIcon.IsPicture(previous.color) && previous.color != selected &&
+                            PictureCache.WasApplied(previous))
+                            released.Add(previous.color);
                         Shell.Changed(path);
                         var parent = Path.GetDirectoryName(path);
                         if (parent != null) parents.Add(parent);
@@ -211,6 +282,8 @@ namespace FolderHeat
                     }
                     catch (Exception e) { errors.Add(input + "：" + e.Message); }
                 }
+                if (errors.Count == 0 && released.Count > 0)
+                    PictureCache.Collect(released);
             });
             Shell.Refresh(parents);
             if (errors.Count > 0) throw new IOException(string.Join(Environment.NewLine, errors));

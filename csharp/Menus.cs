@@ -35,16 +35,17 @@ namespace FolderHeat
                 key.SetValue("Position", "Top");
                 key.SetValue("Icon", exe + ",0");
                 key.SetValue("SubCommands", "");
-                for (int i = 0; i <= Palette.Names.Length; i++)
+                for (int i = 0; i <= Palette.Names.Length + 1; i++)
                 {
                     bool clear = i == Palette.Names.Length;
-                    string name = clear ? "clear" : Palette.Names[i];
-                    string action = clear ? "--quick-clear" : "--quick-color " + name;
+                    bool picture = i > Palette.Names.Length;
+                    string name = picture ? "picture" : clear ? "clear" : Palette.Names[i];
+                    string action = picture ? "--pick-image" : clear ? "--quick-clear" : "--quick-color " + name;
                     using (var item = key.CreateSubKey(@"shell\" + i.ToString("00") + "_" + name))
                     {
-                        item.SetValue("MUIVerb", clear ? "清除颜色" : Palette.Labels[i] + "色");
+                        item.SetValue("MUIVerb", picture ? "选择图片…" : clear ? "还原图标" : Palette.Labels[i] + "色");
                         item.SetValue("MultiSelectModel", "Single");
-                        if (!clear) item.SetValue("Icon", Palette.IconFile(name, system ? DirectoryName : null));
+                        if (!clear && !picture) item.SetValue("Icon", Palette.IconFile(name, system ? DirectoryName : null));
                         using (var command = item.CreateSubKey("command"))
                             command.SetValue("", Quote(exe) + (system ? " --system-action " : " ") + action + " \"%1\"");
                     }

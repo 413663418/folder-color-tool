@@ -3,7 +3,7 @@
     <TargetFramework>net48</TargetFramework>
     <OutputType>WinExe</OutputType>
     <AssemblyName>FolderHeat.CSharp</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.4.0</Version>
     <ApplicationIcon>assets/app.ico</ApplicationIcon>
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>
@@ -15,6 +15,8 @@
     <Reference Include="System.Drawing"/>
     <Reference Include="System.Web.Extensions"/>
     <Reference Include="Microsoft.CSharp"/>
+    <Reference Include="System.IO.Compression"/>
+    <Reference Include="Microsoft.VisualBasic"/>
     <EmbeddedResource Include="assets/*.ico" Exclude="assets/app.ico">
       <LogicalName>%(Filename).ico</LogicalName>
     </EmbeddedResource>

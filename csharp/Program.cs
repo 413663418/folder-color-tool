@@ -16,8 +16,8 @@ namespace FolderHeat
             try
             {
                 var list = args.ToList();
-                if (list.Remove("--system-action") || Paths.Exe.Equals(Menus.Installed, StringComparison.OrdinalIgnoreCase))
-                    Paths.Data = Paths.SystemData();
+                list.Remove("--system-action");
+                bool custom = list.Contains("--data");
                 foreach (var opt in new[] { "--data", "--icons" })
                 {
                     int idx = list.IndexOf(opt);
@@ -26,14 +26,22 @@ namespace FolderHeat
                     if (opt == "--data") Paths.Data = value; else Paths.Icons = value;
                     list.RemoveRange(idx, 2);
                 }
+                if (!custom && list.FirstOrDefault() != "--system-menu" && list.FirstOrDefault() != "--help")
+                    DataFiles.Initialize(list.FirstOrDefault() == "--import");
                 switch (list.FirstOrDefault())
                 {
                     case null:
-                        int repaired = 0;
-                        try { repaired = Engine.Change(null, null, true); }
-                        catch (IOException error) { MessageBox.Show(error.Message, "部分图标未修复"); }
-                        Application.Run(new MainForm(repaired)); return 0;
+                        Application.Run(new MainForm()); return 0;
+                    case "--export" when list.Count == 2: DataFiles.Export(list[1]); return 0;
+                    case "--import" when list.Count == 2: DataFiles.Import(list[1]); return 0;
                     case "--quick-color" when list.Count == 3: Engine.Change(new[] { list[2] }, list[1]); return 0;
+                    case "--pick-image" when list.Count == 2:
+                        var file = PictureIcon.Pick();
+                        if (file != null) Engine.Change(new[] { list[1] }, null, imagePath: file);
+                        return 0;
+                    case "--quick-image" when list.Count == 3:
+                        Engine.Change(new[] { list[2] }, null, imagePath: list[1]);
+                        return 0;
                     case "--quick-clear" when list.Count == 2: Engine.Change(new[] { list[1] }, null); return 0;
                     case "--clear-all" when list.Count == 1: Engine.Change(null, null); return 0;
                     case "--repair-icons" when list.Count == 1: Engine.Change(null, null, true); return 0;
@@ -44,10 +52,10 @@ namespace FolderHeat
                     case "--pick-color" when list.Count == 2:
                         if (!Directory.Exists(list[1])) throw new IOException("请选择单个文件夹。");
                         using (var picker = new MiniForm(list[1]))
-                            if (picker.ShowDialog() == DialogResult.OK) Engine.Change(new[] { list[1] }, picker.Choice);
+                            if (picker.ShowDialog() == DialogResult.OK) Engine.Change(new[] { list[1] }, picker.Choice, imagePath: picker.ImagePath);
                         return 0;
                     default:
-                        MessageBox.Show("可选参数：--data 文件  --icons 目录\n--quick-color 颜色 文件夹\n--quick-clear 文件夹\n--pick-color 文件夹\n--clear-all  /  --repair-icons\n--register-menu  /  --unregister-menu\n--system-menu install|remove", Title);
+                        MessageBox.Show("可选参数：--data 文件  --icons 目录\n--export 备份.zip  /  --import 备份.zip\n--quick-color 颜色 文件夹\n--pick-image 文件夹\n--quick-image 图片 文件夹\n--quick-clear 文件夹\n--pick-color 文件夹\n--clear-all  /  --repair-icons\n--register-menu  /  --unregister-menu\n--system-menu install|remove", Title);
                         return list[0] == "--help" ? 0 : 2;
                 }
             }
