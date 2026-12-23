@@ -24,7 +24,7 @@ namespace FolderHeat
         protected void Run(Action action)
         {
             try { action(); }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { Notice.Info(this, ex.Message, "操作未完成", true); }
         }
 
         protected RoundedButton ButtonAt(Control container, string text, int x, int y, int width, Action action, int height = 34)
@@ -98,8 +98,8 @@ namespace FolderHeat
         readonly Panel actions = new Panel();
         readonly Label count = new Label { ForeColor = Color.SlateGray, TextAlign = ContentAlignment.MiddleLeft };
         readonly Label chosen = new Label { TextAlign = ContentAlignment.MiddleLeft };
-        readonly ContextMenuStrip more = new ContextMenuStrip();
-        readonly ContextMenuStrip row = new ContextMenuStrip();
+        readonly AppMenu more = new AppMenu();
+        readonly AppMenu row = new AppMenu(188);
         readonly ToolTip tips = new ToolTip();
         bool loading;
         readonly Label status = new Label { AutoEllipsis = true };
@@ -136,37 +136,34 @@ namespace FolderHeat
             tips.SetToolTip(options, "更多操作与设置");
             options.Click += (s, e) => more.Show(options, new Point(options.Width, options.Height),
                 ToolStripDropDownDirection.BelowLeft);
-            var menus = new ToolStripMenuItem("右键菜单");
-            menus.DropDownItems.Add("为当前账户添加", null, (s, e) => Run(() => SetMenu(true)));
-            menus.DropDownItems.Add("移除当前账户菜单", null, (s, e) => Run(() => SetMenu(false)));
-            menus.DropDownItems.Add(new ToolStripSeparator());
-            menus.DropDownItems.Add("安装 / 更新系统菜单…", null, (s, e) => Run(() => SystemMenu(true)));
-            menus.DropDownItems.Add("移除系统菜单 / 恢复原菜单…", null, (s, e) => Run(() => SystemMenu(false)));
-            more.Items.Add(menus);
-            var tools = new ToolStripMenuItem("数据与备份");
-            tools.DropDownItems.Add("打开数据目录", null, (s, e) => Run(() => Process.Start(DataFiles.Root)));
-            tools.DropDownItems.Add("检查图标与记录…", null, (s, e) => Run(() =>
-                MessageBox.Show(this, DataFiles.Check(true), "数据检查")));
-            tools.DropDownItems.Add("导出备份…", null, (s, e) => Run(ExportData));
-            tools.DropDownItems.Add("导入并合并备份…", null, (s, e) => Run(ImportData));
-            more.Items.Add(tools);
-            more.Items.Add("图片缓存…", null, (s, e) => Run(() => PictureCache.Manage(this)));
-            more.Items.Add("刷新列表", null, (s, e) => Run(() => Reload()));
+            more.Entry("右键菜单设置", "\uE713", () => Run(() =>
+            {
+                using (var settings = new MenuSettings()) settings.ShowDialog(this);
+            }));
+            var tools = new AppMenu(212);
+            tools.Entry("打开数据目录", "\uE8B7", () => Run(() => Process.Start(DataFiles.Root)));
+            tools.Entry("检查图标与记录", "\uE721", () => Run(() =>
+                Notice.Info(this, DataFiles.Check(true), "数据检查")));
+            tools.Items.Add(new ToolStripSeparator());
+            tools.Entry("导出备份", "\uE898", () => Run(ExportData));
+            tools.Entry("导入并合并备份", "\uE896", () => Run(ImportData));
+            more.Entry("数据与备份", "\uE8B8", null).DropDown = tools;
+            more.Entry("图片缓存", "\uE91B", () => Run(() => PictureCache.Manage(this)));
+            more.Entry("刷新列表", "\uE72C", () => Run(() => Reload()));
             more.Items.Add(new ToolStripSeparator());
-            more.Items.Add("还原全部图标…", null, (s, e) => Run(ClearAll)).ForeColor = Color.Firebrick;
+            more.Entry("还原全部图标", "\uE7A7", () => Run(ClearAll), true);
 
-            row.Items.Add("打开文件夹", null, (s, e) => Run(Open));
-            row.Items.Add("修复所选图标…", null, (s, e) => Run(() =>
+            row.Entry("打开文件夹", "\uE8B7", () => Run(Open));
+            row.Entry("修复所选图标", "\uE90F", () => Run(() =>
             {
                 var paths = RequireSelection();
-                if (MessageBox.Show(this, "按记录重新设置所选文件夹的图标？会替换当前图标。", "修复图标",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (!Notice.Ask(this, $"将按记录替换所选 {paths.Length} 个文件夹的当前图标。", "修复图标", "修复")) return;
                 int repaired = Engine.Change(paths, null, true);
                 Reload(paths);
-                MessageBox.Show(this, $"已修复 {repaired} 个图标。", "修复图标");
+                Notice.Info(this, $"已修复 {repaired} 个图标。", "修复图标");
             }));
             row.Items.Add(new ToolStripSeparator());
-            row.Items.Add("从列表移除", null, (s, e) => Run(Remove));
+            row.Entry("从列表移除", "\uE738", () => Run(Remove));
             row.Opening += (s, e) => e.Cancel = list.SelectedItems.Count == 0;
             list.ContextMenuStrip = row;
             list.SetBounds(14, 76, 840, 358);
@@ -224,7 +221,7 @@ namespace FolderHeat
 
             sync.Tick += (s, e) => SyncChanges();
             Activated += (s, e) => SyncChanges();
-            Disposed += (s, e) => { sync.Dispose(); more.Dispose(); row.Dispose(); tips.Dispose(); };
+            Disposed += (s, e) => { sync.Dispose(); tools.Dispose(); more.Dispose(); row.Dispose(); tips.Dispose(); };
             sync.Start();
             Shown += (s, e) => Run(() =>
             {
@@ -240,7 +237,7 @@ namespace FolderHeat
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 DataFiles.Export(dialog.FileName);
-                MessageBox.Show(this, "已导出 " + dialog.FileName, "数据与备份");
+                Notice.Info(this, "已导出 " + dialog.FileName, "数据与备份");
             }
         }
 
@@ -249,13 +246,11 @@ namespace FolderHeat
             using (var dialog = new OpenFileDialog { InitialDirectory = DataFiles.Root, Filter = "配色备份|*.zip" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                if (MessageBox.Show(this, "仅导入自己信任的备份。将保留当前记录，合并缺失项，不会直接更改文件夹图标。继续吗？",
-                    "合并备份", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
-                    != DialogResult.Yes) return;
+                if (!Notice.Ask(this, "仅导入可信备份。将保留当前记录，合并缺失项，不会直接更改文件夹图标。", "合并备份", "导入并合并")) return;
                 int count = DataFiles.Import(dialog.FileName);
                 filter.SelectedIndex = 0;
                 Reload();
-                MessageBox.Show(this, $"新增 {count} 条图标记录。需要应用时，请选中对应项目并使用右键菜单中的「修复所选图标」。",
+                Notice.Info(this, $"新增 {count} 条图标记录。需要应用时，请选中对应项目并使用右键菜单中的「修复所选图标」。",
                     "导入完成");
             }
         }
@@ -369,18 +364,8 @@ namespace FolderHeat
         }
         void ClearAll()
         {
-            if (MessageBox.Show(this, "还原所有已更换图标的文件夹，包括已从列表移除的项目？", "还原全部图标", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (!Notice.Ask(this, "将恢复所有文件夹的原图标，包括已从列表移除和被筛选隐藏的项目。", "还原全部图标", "全部还原", true)) return;
             try { Engine.Change(null, null); } finally { Reload(); }
-        }
-        void SetMenu(bool enabled)
-        {
-            Menus.User(enabled);
-            MessageBox.Show(this, enabled ? "已设置当前用户菜单及“发送到”色板。" : "已移除当前用户入口。系统级菜单请从“更多 → 右键菜单”管理。", "右键菜单");
-        }
-        void SystemMenu(bool enabled)
-        {
-            Menus.RequestSystem(enabled);
-            MessageBox.Show(this, enabled ? "系统级右键菜单已安装。" : "已移除 C# 系统菜单，有旧菜单时已还原。", "右键菜单");
         }
     }
 }

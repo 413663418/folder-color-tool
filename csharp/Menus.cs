@@ -19,6 +19,41 @@ namespace FolderHeat
 
         static string PreviousLink => Path.Combine(Paths.Home, "python-sendto.lnk");
 
+        internal sealed class MenuState
+        {
+            public string User, System;
+            public bool Managed, SystemPresent, UserPresent, SendTo, ForeignUser;
+        }
+
+        internal static MenuState Inspect()
+        {
+            var state = new MenuState();
+            using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (var key = machine.OpenSubKey(Machine))
+            {
+                state.SystemPresent = key != null;
+                state.Managed = key?.GetValue(Marker) != null;
+                state.System = !state.SystemPresent ? "未安装" : !state.Managed ? "已注册其他版本" :
+                    !File.Exists(Installed) ? "程序缺失，请更新" : "已启用  ·  v" + FileVersionInfo.GetVersionInfo(Installed).ProductVersion.Split('+')[0];
+            }
+            using (var key = Registry.CurrentUser.OpenSubKey(Root))
+            {
+                state.UserPresent = key != null;
+                state.ForeignUser = state.UserPresent && key.GetValue(Marker) == null;
+            }
+            if (File.Exists(Link))
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+                dynamic shortcut = shell.CreateShortcut(Link);
+                string target = shortcut.TargetPath;
+                state.SendTo = string.Equals(Path.GetFileName(target), Path.GetFileName(Installed), StringComparison.OrdinalIgnoreCase)
+                    && File.Exists(target) && (string)shortcut.Arguments == "--pick-color";
+            }
+            state.User = (state.ForeignUser ? "其他版本" : state.UserPresent ? "已注册" :
+                state.SystemPresent ? "使用系统菜单" : "未注册") + "  ·  发送到" + (state.SendTo ? "已启用" : "未关联");
+            return state;
+        }
+
         static void RestoreLink()
         {
             if (!File.Exists(PreviousLink)) return;

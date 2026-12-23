@@ -114,7 +114,7 @@ namespace FolderHeat
 
     internal sealed class FilterButton : RoundedButton
     {
-        readonly ContextMenuStrip choices = new ContextMenuStrip();
+        readonly AppMenu choices = new AppMenu(160);
         int selected = -1;
         public event EventHandler SelectedIndexChanged;
         public bool DroppedDown => choices.Visible;
@@ -136,10 +136,11 @@ namespace FolderHeat
         public FilterButton()
         {
             Mark = ButtonMark.Down;
+            var glyphs = new[] { "\uE8B7", "\uE790", "\uE91B", "\uECCA" };
             foreach (string label in new[] { "全部文件夹", "已配色", "自定义图片", "未设置" })
             {
                 int index = choices.Items.Count;
-                choices.Items.Add(label, null, (s, e) => SelectedIndex = index);
+                choices.Entry(label, glyphs[index], () => SelectedIndex = index);
             }
             SelectedIndex = 0;
         }

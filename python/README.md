@@ -2,7 +2,7 @@
 
 ## 快速开始
 
-1. 下载发行版中的 Windows ZIP，解压到有写入权限的固定目录，双击 **文件夹配色工具.exe**。无需安装 Python。
+1. 下载 [Python 经典版 v0.3.0 的 Windows ZIP](https://github.com/413663418/folder-color-tool/releases/tag/v0.3.0)，解压到有写入权限的固定目录，双击 **文件夹配色工具.exe**。无需安装 Python。
 2. 点击 **添加文件夹**，按住 Ctrl 或 Shift 可以多选。在列表中选中目标，点击色块。
 3. 要恢复原图标，选中目标后点击 **清除所选颜色**。从列表移除不会清除颜色。
 
@@ -32,7 +32,7 @@ Start-Process '.\文件夹配色工具.exe' -ArgumentList '--system-menu remove'
 
 ## 从源码运行
 
-Windows、Python 3.10 或更新版本，需包含 Tkinter。以下命令在python 目录运行。
+Windows、Python 3.10 或更新版本，需包含 Tkinter。以下命令在 `python` 目录运行。
 
 ```powershell
 python -m venv .venv

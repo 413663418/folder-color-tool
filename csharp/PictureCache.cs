@@ -123,22 +123,50 @@ namespace FolderHeat
 
         public static void Manage(Form owner)
         {
-            Report view = null;
-            Store.Edit(store => view = Scan(null));
-            string summary = $"图片图标共 {view.Count} 个，占用 {Size(view.Total)}。\n" +
-                $"可清理 {view.Candidates.Count} 个，合计 {Size(view.Available)}。\n\n";
-            if (view.Reason != null || view.Candidates.Count == 0)
+            using (var window = new CacheWindow()) window.ShowDialog(owner);
+        }
+
+        internal sealed class CacheWindow : Sheet
+        {
+            readonly Label total, available, note;
+            readonly Button clean;
+            Report view;
+
+            public CacheWindow() : base("图片缓存", 300)
             {
-                MessageBox.Show(owner, summary + (view.Reason ?? "没有可清理的图片。正在使用或无法核实的图标已保留。"), "图片缓存");
-                return;
+                Caption("全部图标", 24, 64, 186, 24);
+                Caption("可清理", 250, 64, 186, 24);
+                total = Caption("", 24, 88, 210, 43, 13);
+                available = Caption("", 250, 88, 210, 43, 13);
+                available.ForeColor = RoundedButton.Accent;
+                note = Caption("", 24, 134, 434, 80);
+                Footer("重新检查", 24, 104, RefreshReport);
+                CloseButton("关闭", 218);
+                clean = Footer("清理缓存", 330, 128, Clean);
+                Primary(clean);
+                RefreshReport();
             }
-            string prompt = summary + "将重新核对配色记录和已知文件夹。手动复制到其他文件夹的引用无法检测。\n\n确认将这些未引用的图标移到回收站吗？";
-            if (MessageBox.Show(owner, prompt, "图片缓存", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            Report result = null;
-            Store.Edit(store => result = Scan(view.Candidates));
-            MessageBox.Show(owner, $"已移到回收站 {result.Recycled} 个，共 {Size(result.Removed)}。\n" +
-                result.Reason, "图片缓存");
+
+            void RefreshReport()
+            {
+                Store.Edit(store => view = Scan(null));
+                total.Text = $"{view.Count} 个   {Size(view.Total)}";
+                available.Text = $"{view.Candidates.Count} 个   {Size(view.Available)}";
+                clean.Enabled = view.Reason == null && view.Candidates.Count != 0;
+                note.Text = view.Reason ?? (clean.Enabled ?
+                    "仅处理没有已知引用的缓存。清理前会再次检查，文件将移至回收站。原始图片不会被修改。" :
+                    "没有可清理的图片。正在使用或无法核实的图标已保留。");
+            }
+
+            void Clean()
+            {
+                if (!Notice.Ask(this, $"将重新核对并移至回收站，最多 {view.Candidates.Count} 个图标，合计 {Size(view.Available)}。无法检测手动复制到其他文件夹的引用。",
+                    "清理图片缓存", "移至回收站", true)) return;
+                Report result = null;
+                Store.Edit(store => result = Scan(view.Candidates));
+                RefreshReport();
+                Notice.Info(this, $"已移到回收站 {result.Recycled} 个，共 {Size(result.Removed)}。\\n" + result.Reason, "图片缓存");
+            }
         }
     }
 }
