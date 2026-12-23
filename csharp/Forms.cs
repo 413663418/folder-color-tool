@@ -27,9 +27,9 @@ namespace FolderHeat
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
-        protected Button ButtonAt(Control container, string text, int x, int y, int width, Action action, int height = 34)
+        protected RoundedButton ButtonAt(Control container, string text, int x, int y, int width, Action action, int height = 34)
         {
-            var b = new Button
+            var b = new RoundedButton
             {
                 Text = text,
                 Left = x,
@@ -40,7 +40,6 @@ namespace FolderHeat
                 FlatStyle = FlatStyle.Flat,
                 Cursor = Cursors.Hand
             };
-            b.FlatAppearance.BorderColor = Color.FromArgb(209, 218, 230);
             b.Click += (s, e) => Run(action);
             container.Controls.Add(b);
             return b;
@@ -105,7 +104,7 @@ namespace FolderHeat
         bool loading;
         readonly Label status = new Label { AutoEllipsis = true };
         string[] Selected => list.SelectedItems.Cast<ListViewItem>().Select(i => (string)i.Tag).ToArray();
-        readonly ComboBox filter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        readonly FilterButton filter = new FilterButton();
         readonly Timer sync = new Timer { Interval = 650 };
         DateTime lastWrite;
         int total;
@@ -119,22 +118,20 @@ namespace FolderHeat
             var right = AnchorStyles.Top | AnchorStyles.Right;
             Controls.Add(new Label { Left = 22, Top = 18, Width = 143, Height = 38, Text = "文件夹配色",
                 TextAlign = ContentAlignment.MiddleLeft, Font = new Font(Font.FontFamily, 15, FontStyle.Bold) });
-            count.SetBounds(165, 19, 245, 38);
+            count.SetBounds(158, 19, 138, 38);
             Controls.Add(count);
-            var add = ButtonAt(this, "＋ 添加文件夹", 524, 19, 132, () => Add(FolderPicker.Select(this)), 38);
+            var add = ButtonAt(this, "添加文件夹", 474, 19, 130, () => Add(FolderPicker.Select(this)), 38);
             add.Anchor = right;
-            add.BackColor = Color.FromArgb(48, 93, 204);
+            add.Mark = ButtonMark.Add;
+            add.BackColor = RoundedButton.Accent;
             add.ForeColor = Color.White;
             add.FlatAppearance.BorderSize = 0;
-            filter.Items.AddRange(new object[] { "全部", "已配色", "自定义图片", "未设置" });
-            filter.SelectedIndex = 0;
-            filter.AccessibleName = "筛选图标";
-            filter.SetBounds(670, 25, 112, 30);
+            filter.SetBounds(614, 19, 128, 38);
             filter.Anchor = right;
             filter.SelectedIndexChanged += (s, e) => Run(() => Reload(Array.Empty<string>()));
             Controls.Add(filter);
-            var options = ButtonAt(this, "•••", 794, 19, 50, () => { }, 38);
-            options.AccessibleName = "更多";
+            var options = ButtonAt(this, "更多", 752, 19, 92, () => { }, 38);
+            options.Mark = ButtonMark.Down;
             options.Anchor = right;
             tips.SetToolTip(options, "更多操作与设置");
             options.Click += (s, e) => more.Show(options, new Point(options.Width, options.Height),
@@ -217,9 +214,6 @@ namespace FolderHeat
             }, 38).Anchor = right;
             var restore = ButtonAt(actions, "还原所选", 724, 11, 100, () => Apply(null), 38);
             restore.Anchor = right;
-            restore.FlatAppearance.BorderSize = 0;
-            restore.BackColor = footer.BackColor;
-            restore.ForeColor = Color.FromArgb(61, 85, 119);
             KeyPreview = true;
             KeyDown += (s, e) =>
             {

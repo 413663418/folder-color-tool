@@ -95,7 +95,7 @@ namespace FolderHeat
             {
                 int x = (short)m.LParam.ToInt32(), y = (short)(m.LParam.ToInt32() >> 16);
                 var item = GetItemAt(x, y);
-                if (item != null && (x < U(42) || x >= ClientSize.Width - U(50)))
+                if (item != null && (x < U(42) || x >= ClientSize.Width - U(72)))
                 {
                     if (m.Msg == 0x203) return;
                     Focus();
@@ -175,17 +175,25 @@ namespace FolderHeat
             else using (var pen = new Pen(Color.FromArgb(171, 185, 204))) g.DrawRectangle(pen, box);
             var icon = IconFor(e.Item.ImageKey);
             if (icon != null) g.DrawImageUnscaled(icon, U(43), mid - U(21));
-            int x = U(99), width = Math.Max(1, r.Width - x - U(168));
+            int x = U(99), width = Math.Max(1, r.Width - x - U(192));
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(g, e.Item.Text, title, new Rectangle(x, mid - U(24), width, U(25)),
                 ForeColor, flags | TextFormatFlags.EndEllipsis);
             TextRenderer.DrawText(g, (string)e.Item.Tag, Font, new Rectangle(x, mid, width, U(23)),
                 muted, flags | TextFormatFlags.PathEllipsis);
-            TextRenderer.DrawText(g, e.Item.ToolTipText, Font, new Rectangle(r.Right - U(164), mid - U(13), U(108), U(26)),
+            TextRenderer.DrawText(g, e.Item.ToolTipText, Font, new Rectangle(r.Right - U(188), mid - U(13), U(108), U(26)),
                 muted, flags | TextFormatFlags.Right);
             if (hover || selected)
-                TextRenderer.DrawText(g, "•••", Font, new Rectangle(r.Right - U(48), mid - U(13), U(46), U(26)),
-                    ForeColor, flags | TextFormatFlags.HorizontalCenter);
+            {
+                var area = new Rectangle(r.Right - U(68), mid - U(15), U(58), U(30));
+                using (var outline = RoundedButton.Outline(area, DeviceDpi / 96f))
+                using (var border = new Pen(Color.FromArgb(203, 213, 225), DeviceDpi / 96f))
+                {
+                    g.FillPath(Brushes.White, outline);
+                    g.DrawPath(border, outline);
+                }
+                TextRenderer.DrawText(g, "操作", Font, area, ForeColor, flags | TextFormatFlags.HorizontalCenter);
+            }
             if (Focused && e.Item.Focused && !selected) e.DrawFocusRectangle(r);
         }
 

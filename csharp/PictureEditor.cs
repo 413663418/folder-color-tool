@@ -18,8 +18,8 @@ namespace FolderHeat
         readonly Label[] numbers = new Label[3];
         readonly Label hint, tintTitle, zoomValue;
         readonly Panel fine = new Panel { Visible = false };
-        readonly Button toggle;
-        readonly Color accent = Color.FromArgb(41, 85, 198);
+        readonly RoundedButton toggle;
+        readonly Color accent = RoundedButton.Accent;
         PictureMode mode;
         int tint = 2;
         bool updating;
@@ -113,11 +113,9 @@ namespace FolderHeat
                 Controls.Add(b);
             }
 
-            toggle = ButtonAt(this, "▸  精细调整", 320, 218, 110, ToggleFine);
-            toggle.FlatAppearance.BorderSize = 0;
-            toggle.TextAlign = ContentAlignment.MiddleLeft;
+            toggle = ButtonAt(this, "精细调整", 320, 218, 110, ToggleFine);
+            toggle.Mark = ButtonMark.Down;
             var reset = ButtonAt(this, "重置位置和大小", 564, 218, 152, () => SetTransform(100, 0, 0));
-            reset.FlatAppearance.BorderSize = 0;
             reset.ForeColor = accent;
             fine.SetBounds(320, 256, 396, 123);
             Controls.Add(fine);
@@ -159,7 +157,8 @@ namespace FolderHeat
             int change = fine.Height + 10;
             if (!expand) fine.Hide();
             Height += expand ? change : -change;
-            toggle.Text = expand ? "▾  精细调整" : "▸  精细调整";
+            toggle.Mark = expand ? ButtonMark.Up : ButtonMark.Down;
+            toggle.Invalidate();
             if (expand)
             {
                 fine.Show();

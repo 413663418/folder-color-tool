@@ -64,7 +64,10 @@ try {
     foreach($i in 0,2){
         if(!(Get-Content -LiteralPath (Join-Path $folders[$i] desktop.ini) -Force -Raw).Contains('red.ico')){throw 'apply'}
     }
-    $filter.SelectedIndex=1
+    $choices=$filter.GetType().GetField('choices',$flags).GetValue($filter)
+    if($choices.Items.Count -ne 4 -or $filter.Text -ne '全部文件夹'){throw 'filter choices'}
+    $choices.Items[1].PerformClick()
+    if(!$choices.Items[1].Checked -or $filter.Text -ne '已配色'){throw 'filter label'}
     if($list.Items.Count -ne 2 -or $actions.Visible){throw 'filter'}
     $filter.SelectedIndex=2
     if($list.Items.Count -ne 1 -or !$list.Items[0].ImageKey.StartsWith('img-')){throw 'picture'}
