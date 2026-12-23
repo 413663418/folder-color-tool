@@ -201,7 +201,7 @@ namespace FolderHeat
             File.SetAttributes(file, FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
         }
 
-        public static int Change(IEnumerable<string> paths, string color, bool repair = false, string imagePath = null)
+        public static int Change(IEnumerable<string> paths, string color, bool repair = false, byte[] picture = null)
         {
             var errors = new List<string>();
             var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -209,10 +209,10 @@ namespace FolderHeat
             Store.Edit(store =>
             {
                 // Import and collect under the same lock as the folder update.
-                if (imagePath != null)
+                if (picture != null)
                 {
                     store.BeforeChange();
-                    color = PictureIcon.Import(imagePath);
+                    color = PictureIcon.Import(picture);
                 }
                 var released = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var targets = paths ?? store.backups.Values.Select(b => b.display_path).ToArray();

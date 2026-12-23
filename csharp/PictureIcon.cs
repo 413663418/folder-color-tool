@@ -14,7 +14,7 @@ namespace FolderHeat
         static readonly int[] Sizes = { 16, 24, 32, 48, 64, 96, 128, 256 };
         internal static string DirectoryPath => Path.Combine(Path.GetDirectoryName(Paths.Data), "pictures");
 
-        public static string Pick(IWin32Window owner = null)
+        public static byte[] Pick(IWin32Window owner = null)
         {
             using (var dialog = new OpenFileDialog
             {
@@ -22,7 +22,12 @@ namespace FolderHeat
                 Filter = "图片和图标|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico",
                 RestoreDirectory = true
             })
-                return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.FileName : null;
+            {
+                if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
+                using (var image = Load(dialog.FileName))
+                using (var editor = new PictureEditor(image))
+                    return editor.ShowDialog(owner) == DialogResult.OK ? editor.Result : null;
+            }
         }
 
         public static bool IsPicture(string id) => id != null && id.Length == 68 &&
@@ -36,9 +41,13 @@ namespace FolderHeat
             return path;
         }
 
-        public static string Import(string path)
+        public static byte[] Original(string path)
         {
-            byte[] bytes;
+            using (var image = Load(path)) return Encode(image);
+        }
+
+        static Bitmap Load(string path)
+        {
             try
             {
                 using (var ico = Path.GetExtension(path).Equals(".ico", StringComparison.OrdinalIgnoreCase)
@@ -51,13 +60,17 @@ namespace FolderHeat
                         int orientation = image.GetPropertyItem(0x112).Value[0];
                         if (orientation < turns.Length) image.RotateFlip((RotateFlipType)turns[orientation]);
                     }
-                    bytes = Encode(image);
+                    return new Bitmap(image);
                 }
             }
             catch (Exception e) when (e is ArgumentException || e is OutOfMemoryException)
             {
                 throw new InvalidDataException("无法读取图片，请选择有效的 PNG、JPEG、BMP、GIF 或 ICO 文件。", e);
             }
+        }
+
+        public static string Import(byte[] bytes)
+        {
             string id;
             using (var sha = SHA256.Create())
                 id = "img-" + BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
@@ -77,7 +90,7 @@ namespace FolderHeat
             return id;
         }
 
-        static byte[] Encode(Image image)
+        internal static byte[] Encode(Image image)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))

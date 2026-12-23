@@ -63,7 +63,7 @@ namespace FolderHeat
     internal sealed class MiniForm : AppForm
     {
         public string Choice;
-        public string ImagePath;
+        public byte[] Picture;
         public MiniForm(string path)
         {
             Text = "文件夹配色";
@@ -78,7 +78,7 @@ namespace FolderHeat
             ButtonAt(this, "选择图片…", 12, 144, 136, () =>
             {
                 var file = PictureIcon.Pick(this);
-                if (file != null) { ImagePath = file; Finish(null); }
+                if (file != null) { Picture = file; Finish(null); }
             });
             ButtonAt(this, "还原图标", 156, 144, 136, () => Finish(null));
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
@@ -179,11 +179,11 @@ namespace FolderHeat
                 var paths = RequireSelection();
                 var file = PictureIcon.Pick(this);
                 if (file == null) return;
-                try { Engine.Change(paths, null, imagePath: file); } finally { Reload(paths); }
+                try { Engine.Change(paths, null, picture: file); } finally { Reload(paths); }
             });
             ButtonAt(footer, "还原所选图标", 130, 84, 120, () => Apply(null));
             ButtonAt(footer, "还原全部图标", 260, 84, 120, ClearAll);
-            footer.Controls.Add(new Label { Text = "图片等比居中，支持透明背景。", Left = 400, Top = 92, Width = 410 });
+            footer.Controls.Add(new Label { Text = "选图后可预览、拖动并调整文件夹样式。", Left = 400, Top = 92, Width = 410 });
             status.SetBounds(0, 133, 800, 26);
             footer.Controls.Add(status);
             Reload();

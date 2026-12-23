@@ -1,0 +1,226 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace FolderHeat
+{
+    internal sealed class PictureEditor : AppForm
+    {
+        readonly Image source;
+        readonly Bitmap sample;
+        readonly bool cutout;
+        readonly PictureBox preview = new PictureBox { BackColor = Color.White, Cursor = Cursors.SizeAll,
+            SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "图标预览，可拖动图片" };
+        readonly PictureBox[] small = new PictureBox[3];
+        readonly Button[] modes = new Button[4], colors = new Button[8];
+        readonly TrackBar[] sliders = new TrackBar[3];
+        readonly Label[] numbers = new Label[3];
+        readonly Label hint, tintTitle;
+        readonly Color accent = Color.FromArgb(41, 85, 198);
+        PictureMode mode;
+        int tint = 2;
+        bool updating;
+        Point start, offset;
+        public byte[] Result { get; private set; }
+
+        Label Caption(string text, int x, int y, int w, int h = 24)
+        {
+            var label = new Label { Text = text, Left = x, Top = y, Width = w, Height = h,
+                TextAlign = ContentAlignment.MiddleLeft };
+            Controls.Add(label);
+            return label;
+        }
+
+        public PictureEditor(Image image)
+        {
+            source = image;
+            sample = new Bitmap(source, Fit(640));
+            // Avoid treating interpolation at the outer edge of a JPEG as transparency.
+            for (int y = 2; y < sample.Height - 2 && !cutout; y += 5)
+                for (int x = 2; x < sample.Width - 2; x += 5)
+                    if (sample.GetPixel(x, y).A < 32) { cutout = true; break; }
+
+            Text = "编辑文件夹图标";
+            ClientSize = new Size(762, 474);
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            AutoScroll = true;
+            Caption("实时预览", 24, 16, 104);
+            Caption("拖动图片调整位置", 150, 16, 160).TextAlign = ContentAlignment.MiddleRight;
+            preview.SetBounds(24, 50, 288, 288);
+            Controls.Add(preview);
+            preview.MouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                start = e.Location;
+                offset = new Point(sliders[1].Value, sliders[2].Value);
+                preview.Capture = true;
+            };
+            preview.MouseMove += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left || !preview.Capture) return;
+                SetTransform(sliders[0].Value, offset.X + (e.X - start.X) * 256 / preview.Width,
+                    offset.Y + (e.Y - start.Y) * 256 / preview.Height);
+            };
+            preview.MouseUp += (s, e) => preview.Capture = false;
+            preview.MouseWheel += (s, e) => AdjustZoom(e.Delta);
+            for (int i = 0; i < small.Length; i++)
+            {
+                int size = new[] { 64, 32, 16 }[i];
+                int center = 72 + i * 96;
+                var box = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom };
+                box.SetBounds(center - size / 2, 385 - size / 2, size, size);
+                small[i] = box;
+                Controls.Add(box);
+                Caption(size + " px", center - 40, 422, 80).TextAlign = ContentAlignment.MiddleCenter;
+            }
+
+            Caption("图标样式", 342, 16, 180);
+            var titles = new[] { "探头", "贴纸", "封面", "原图" };
+            for (int i = 0; i < modes.Length; i++)
+            {
+                int index = i;
+                modes[i] = ButtonAt(this, titles[i], 342 + i * 101, 50, 94, () =>
+                {
+                    mode = (PictureMode)index;
+                    UpdateButtons();
+                    RenderPreview();
+                }, 38);
+            }
+            hint = Caption("", 342, 94, 396, 28);
+            tintTitle = Caption("文件夹颜色", 342, 128, 396);
+            for (int i = 0; i < colors.Length; i++)
+            {
+                int index = i;
+                var b = ButtonAt(this, "", 342 + i * 50, 158, 44, () =>
+                {
+                    tint = index;
+                    UpdateButtons();
+                    RenderPreview();
+                }, 34);
+                b.AccessibleName = Palette.Labels[i] + "色";
+                b.BackColor = FolderArt.Tint(i);
+                b.ForeColor = i == 2 ? Color.DarkSlateGray : Color.White;
+                b.FlatAppearance.BorderSize = 0;
+                colors[i] = b;
+            }
+
+            for (int i = 0; i < 3; i++)
+            {
+                int y = 216 + i * 51;
+                string label = new[] { "缩放", "水平", "垂直" }[i];
+                Caption(label, 342, y, 50, 34);
+                var slider = new TrackBar { Minimum = i == 0 ? 20 : -128, Maximum = i == 0 ? 300 : 128,
+                    Value = i == 0 ? 100 : 0, TickStyle = TickStyle.None, SmallChange = 1,
+                    LargeChange = 10, AutoSize = false, AccessibleName = label };
+                slider.SetBounds(396, y + 4, 276, 32);
+                sliders[i] = slider;
+                Controls.Add(slider);
+                numbers[i] = Caption("", 675, y, 60, 32);
+                numbers[i].TextAlign = ContentAlignment.MiddleRight;
+                slider.ValueChanged += (s, e) => { if (!updating) RenderPreview(); };
+            }
+
+            ButtonAt(this, "重置位置和大小", 342, 402, 138, () => SetTransform(100, 0, 0), 40);
+            CancelButton = ButtonAt(this, "取消", 526, 402, 92, () => DialogResult = DialogResult.Cancel, 40);
+            var apply = ButtonAt(this, "应用", 628, 402, 110, () =>
+            {
+                Result = PictureIcon.Encode(IsPlain ? source : preview.Image);
+                DialogResult = DialogResult.OK;
+            }, 40);
+            apply.BackColor = accent;
+            apply.ForeColor = Color.White;
+            apply.FlatAppearance.BorderSize = 0;
+            AcceptButton = apply;
+            UpdateButtons();
+            RenderPreview();
+        }
+
+        Size Fit(int side)
+        {
+            float ratio = Math.Min(1, (float)side / Math.Max(source.Width, source.Height));
+            return new Size(Math.Max(1, (int)Math.Round(source.Width * ratio)),
+                Math.Max(1, (int)Math.Round(source.Height * ratio)));
+        }
+
+        bool IsPlain => mode == PictureMode.Original && sliders[0].Value == 100 &&
+            sliders[1].Value == 0 && sliders[2].Value == 0;
+
+        void UpdateButtons()
+        {
+            for (int i = 0; i < modes.Length; i++)
+            {
+                bool active = i == (int)mode;
+                modes[i].BackColor = active ? accent : Color.White;
+                modes[i].ForeColor = active ? Color.White : ForeColor;
+            }
+            for (int i = 0; i < colors.Length; i++)
+            {
+                colors[i].Enabled = mode != PictureMode.Original;
+                colors[i].Text = colors[i].Enabled && i == tint ? "✓" : "";
+            }
+            tintTitle.Text = mode == PictureMode.Original ? "原图不使用文件夹颜色" : "文件夹颜色  ·  " + Palette.Labels[tint];
+            hint.Text = new[] {
+                cutout ? "主体从前盖后方探出，可向上拖动露出更多。" : "照片以圆形露出，透明 PNG 可保留主体轮廓。",
+                cutout ? "沿透明轮廓添加白边，贴在文件夹正面。" : "照片裁成圆形贴纸，透明 PNG 可保留主体轮廓。",
+                "图片铺在前盖上，拖动选择画面范围。",
+                "保留图片本身，重置后等比居中显示。"
+            }[(int)mode];
+        }
+
+        void AdjustZoom(int delta) => SetTransform(sliders[0].Value + Math.Sign(delta) * 5,
+            sliders[1].Value, sliders[2].Value);
+
+        void SetTransform(int zoom, int x, int y)
+        {
+            int[] values = { zoom, x, y };
+            updating = true;
+            bool changed = false;
+            for (int i = 0; i < sliders.Length; i++)
+            {
+                var s = sliders[i];
+                int value = Math.Max(s.Minimum, Math.Min(s.Maximum, values[i]));
+                changed |= value != s.Value;
+                s.Value = value;
+            }
+            updating = false;
+            if (changed) RenderPreview();
+        }
+
+        void RenderPreview()
+        {
+            for (int i = 0; i < sliders.Length; i++)
+                numbers[i].Text = sliders[i].Value + (i == 0 ? "%" : "");
+            var frame = FolderArt.Render(sample, cutout, mode, tint, sliders[0].Value, sliders[1].Value, sliders[2].Value);
+            var old = preview.Image;
+            preview.Image = frame;
+            foreach (var box in small)
+            {
+                var thumb = new Bitmap(box.Width, box.Height);
+                using (var g = Graphics.FromImage(thumb))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(frame, 0, 0, thumb.Width, thumb.Height);
+                }
+                var prior = box.Image;
+                box.Image = thumb;
+                prior?.Dispose();
+            }
+            old?.Dispose();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                sample?.Dispose();
+                preview.Image?.Dispose();
+                foreach (var box in small) box?.Image?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}
