@@ -45,7 +45,7 @@ namespace FolderHeat
             foreach (var record in store.backups.Values)
             {
                 if (PictureIcon.IsPicture(record.color)) used.Add(record.color);
-                else if (!Palette.Names.Contains(record.color))
+                else if (!Palette.IsColor(record.color))
                     throw new InvalidDataException("有未完成或无法识别的图标记录。");
                 if (record.ini_existed)
                     used.UnionWith(References(Convert.FromBase64String(record.ini_content)));

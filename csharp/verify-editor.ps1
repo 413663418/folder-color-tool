@@ -11,6 +11,25 @@ New-Item -Path $out -ItemType Directory -Force | Out-Null
 function Get-EditorField($name) {
     return ,$type.GetField($name,$flags).GetValue($form)
 }
+function Test-EditorPalette($code, $accept) {
+    $timer = New-Object Windows.Forms.Timer
+    $timer.Interval = 80
+    $state = @{ok=$false}
+    $timer.Add_Tick({
+        $timer.Stop()
+        $dialog = $form.OwnedForms[0]
+        try {
+            $hex = $dialog.Controls | Where-Object {$_ -is [Windows.Forms.TextBox]}
+            $hex.Text = $code
+            $state.ok = (Get-EditorField 'tintTitle').Text.EndsWith($code)
+            if ($accept -and $state.ok) { $dialog.AcceptButton.PerformClick() }
+            else { $dialog.CancelButton.PerformClick() }
+        } finally { if ($dialog.Visible) { $dialog.Close() } }
+    })
+    $timer.Start()
+    try { (Get-EditorField 'custom').PerformClick() } finally { $timer.Dispose() }
+    if (!$state.ok) {throw 'live tint'}
+}
 function Save-EditorView($name) {
     $bitmap = New-Object Drawing.Bitmap $form.Width,$form.Height
     $form.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle 0,0,$form.Width,$form.Height))
@@ -57,8 +76,14 @@ for($i=0;$i -lt 4;$i++) {
         if($i -lt 3) {
             $colors[4].PerformClick()
             if((Get-EditorField 'tint') -ne 4) {throw 'color'}
+            Test-EditorPalette '#23B59D' $false
+            if ((Get-EditorField 'tint') -ne 4) {throw 'preset rollback'}
+            Test-EditorPalette '#23B59D' $true
+            Test-EditorPalette '#CC2277' $false
+            if (!(Get-EditorField 'tintTitle').Text.EndsWith('#23B59D')) {throw 'custom rollback'}
+            if ($i -eq 0) {Save-EditorView 'custom.png'}
             $colors[2].PerformClick()
-        } elseif ($colors[1].Enabled) { throw 'original color' }
+        } elseif ($colors[1].Enabled -or (Get-EditorField "custom").Enabled) { throw 'original color' }
         $toggle = Get-EditorField 'toggle'
         if($sliders[0].Visible){throw 'should start collapsed'}
         $toggle.PerformClick()
@@ -71,6 +96,7 @@ for($i=0;$i -lt 4;$i++) {
         $m=[Windows.Forms.Message]::Create($form.Handle,0x20a,[IntPtr](120 -shl 16),[IntPtr](($point.Y -shl 16) -bor ($point.X -band 65535)))
         if ($form.ContainsFocus) {
             if(!$form.PreFilterMessage([ref]$m) -or $sliders[0].Value -ne 105){throw 'mouse wheel'}
+            if(!$sliders[1].Value){throw 'cursor zoom'}
             if($i -eq 0){'wheel OK'}
         }
         $sliders[0].Value = 125
@@ -85,6 +111,9 @@ for($i=0;$i -lt 4;$i++) {
         if($sliders[1].Value -ne 9 -or $sliders[2].Value -ne -4){throw 'position'}
         ($form.Controls | Where-Object Text -eq '重置位置和大小').PerformClick()
         if($sliders[0].Value -ne 100 -or $sliders[1].Value -or $sliders[2].Value){throw 'reset'}
+        Start-Sleep -Milliseconds 180
+        [Windows.Forms.Application]::DoEvents()
+        if($box.Image.Width -ne 512){throw 'refine'}
         if($i -eq 0){
             Save-EditorView 'window.png'
             # The unobstructed left edge must be a single gradient above the front cover.
@@ -97,7 +126,12 @@ for($i=0;$i -lt 4;$i++) {
             }
         }
         (Get-EditorField 'preview').Image.Save((Join-Path $out "sample-$i.png"),[Drawing.Imaging.ImageFormat]::Png)
+        if ($i -lt 3) {
+            Test-EditorPalette '#23B59D' $true
+            $expected = $assembly.GetType('FolderHeat.PictureIcon').GetMethod('Encode',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@((Get-EditorField 'preview').Image))
+        }
         $form.AcceptButton.PerformClick()
+        if ($i -lt 3 -and [Convert]::ToBase64String($expected) -ne [Convert]::ToBase64String($form.Result)) {throw 'custom icon encoding'}
         if($form.DialogResult -ne 'OK' -or !$form.Result) {throw 'apply'}
         [IO.File]::WriteAllBytes((Join-Path $out "mode-$i.ico"),$form.Result)
         Change-TestIcon $null $form.Result
@@ -119,6 +153,17 @@ try {
     $form.Opacity=0
     $form.ShowInTaskbar=$false
     $form.Show()
+    if(!(Get-EditorField 'replace').Enabled){throw 'replace disabled'}
+    (Get-EditorField 'modes')[1].PerformClick()
+    Test-EditorPalette '#23B59D' $true
+    $type.GetMethod('SetTransform',$flags).Invoke($form,[object[]]@(133,18,-12))
+    $replacement=[Drawing.Bitmap]::new((Join-Path $out 'subject.png'))
+    $type.GetMethod('ReplaceImage',$flags).Invoke($form,[object[]]@($replacement))
+    $values=Get-EditorField 'sliders'
+    if(!(Get-EditorField 'cutout') -or (Get-EditorField 'mode').ToString() -ne 'Sticker' -or
+        !(Get-EditorField 'tintTitle').Text.EndsWith('#23B59D') -or
+        $values[0].Value -ne 133 -or $values[1].Value -ne 18 -or $values[2].Value -ne -12){throw 'replace state'}
+    Save-EditorView 'replacement.png'
     $form.CancelButton.PerformClick()
     if($form.Result -or $form.DialogResult -ne 'Cancel'){ throw 'cancel' }
 } finally { $form.Dispose(); $photo.Dispose() }

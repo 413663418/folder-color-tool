@@ -45,6 +45,14 @@ namespace FolderHeat
             return b;
         }
 
+        internal static string PickCustom(IWin32Window owner, string current = null, Action<Image,string> preview = null)
+        {
+            var initial = Palette.Custom(current) ? ColorTranslator.FromHtml("#" + current.Substring(4)) :
+                FolderArt.Tint(Palette.Names.Contains(current) ? Array.IndexOf(Palette.Names, current) : 4);
+            using (var dialog = new LivePalette(initial, preview))
+                return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.Choice : null;
+        }
+
         protected void Swatches(Control container, int x, int y, int columns, int width, Action<string> pick)
         {
             for (int i = 0; i < Palette.Names.Length; i++)
@@ -66,7 +74,7 @@ namespace FolderHeat
         public MiniForm(string path)
         {
             Text = "文件夹配色";
-            ClientSize = new Size(304, 194);
+            ClientSize = new Size(304, 238);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.Manual;
             MinimizeBox = MaximizeBox = false;
@@ -74,12 +82,20 @@ namespace FolderHeat
             KeyPreview = true;
             Controls.Add(new Label { Text = new DirectoryInfo(path).Name, AutoEllipsis = true, Left = 12, Top = 10, Width = 280, Height = 24 });
             Swatches(this, 12, 38, 4, 64, Finish);
-            ButtonAt(this, "选择图片…", 12, 144, 136, () =>
+            var custom = new ColorDot(-1);
+            custom.SetBounds(133, 143, 38, 38);
+            Controls.Add(custom);
+            custom.Click += (sender, args) => Run(() =>
+            {
+                var color = PickCustom(this);
+                if (color != null) Finish(color);
+            });
+            ButtonAt(this, "选择图片…", 12, 188, 136, () =>
             {
                 var file = PictureIcon.Pick(this);
                 if (file != null) { Picture = file; Finish(null); }
             });
-            ButtonAt(this, "还原图标", 156, 144, 136, () => Finish(null));
+            ButtonAt(this, "还原图标", 156, 188, 136, () => Finish(null));
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
             Load += (s, e) =>
             {
@@ -113,12 +129,12 @@ namespace FolderHeat
         {
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(868, 526);
-            MinimumSize = new Size(748, 420);
+            MinimumSize = new Size(830, 420);
             BackColor = Color.White;
             var right = AnchorStyles.Top | AnchorStyles.Right;
             Controls.Add(new Label { Left = 22, Top = 18, Width = 143, Height = 38, Text = "文件夹配色",
                 TextAlign = ContentAlignment.MiddleLeft, Font = new Font(Font.FontFamily, 15, FontStyle.Bold) });
-            count.SetBounds(158, 19, 138, 38);
+            count.SetBounds(172, 19, 138, 38);
             Controls.Add(count);
             var add = ButtonAt(this, "添加文件夹", 474, 19, 130, () => Add(FolderPicker.Select(this)), 38);
             add.Anchor = right;
@@ -197,20 +213,33 @@ namespace FolderHeat
             {
                 string name = Palette.Names[i];
                 var dot = new ColorDot(i);
-                dot.SetBounds(104 + i * 41, 11, 38, 38);
+                dot.SetBounds(104 + i * 39, 11, 38, 38);
                 dot.Click += (s, e) => Run(() => Apply(name));
                 tips.SetToolTip(dot, dot.AccessibleName);
                 actions.Controls.Add(dot);
             }
-            ButtonAt(actions, "换图片…", 606, 11, 106, () =>
+            var custom = new ColorDot(-1);
+            custom.SetBounds(104 + Palette.Names.Length * 39, 11, 38, 38);
+            actions.Controls.Add(custom);
+            tips.SetToolTip(custom, "自定义颜色 · 实时预览");
+            custom.Click += (sender, args) => Run(() =>
+            {
+                var paths = RequireSelection();
+                var color = PickCustom(this, list.SelectedItems[0].ImageKey, list.Preview);
+                if (color == null) return;
+                try { Engine.Change(paths, color); } finally { Reload(paths); }
+            });
+            var pictureButton = ButtonAt(actions, "换图片…", 606, 11, 106, () =>
             {
                 var paths = RequireSelection();
                 var file = PictureIcon.Pick(this);
                 if (file == null) return;
                 try { Engine.Change(paths, null, picture: file); } finally { Reload(paths); }
-            }, 38).Anchor = right;
+            }, 38);
+            pictureButton.Anchor = right;
             var restore = ButtonAt(actions, "还原所选", 724, 11, 100, () => Apply(null), 38);
             restore.Anchor = right;
+            filter.Secondary = options.Secondary = pictureButton.Secondary = restore.Secondary = true;
             KeyPreview = true;
             KeyDown += (s, e) =>
             {
@@ -292,16 +321,17 @@ namespace FolderHeat
                 {
                     data.backups.TryGetValue(Paths.Key(path), out Backup record);
                     int i = Array.IndexOf(Palette.Names, record?.color);
+                    bool colored = Palette.IsColor(record?.color);
                     bool picture = PictureIcon.IsPicture(record?.color);
-                    if ((filter.SelectedIndex == 1 && i < 0) ||
+                    if ((filter.SelectedIndex == 1 && !colored) ||
                         (filter.SelectedIndex == 2 && !picture) ||
-                        (filter.SelectedIndex == 3 && (i >= 0 || picture))) continue;
+                        (filter.SelectedIndex == 3 && (colored || picture))) continue;
                     bool exists = Directory.Exists(path);
                     string label = !exists ? "文件夹不存在" : picture ? "自定义图片" :
-                        i < 0 ? "未设置" : Palette.Labels[i] + "色";
+                        Palette.Custom(record?.color) ? "#" + record.color.Substring(4) : i < 0 ? "未设置" : Palette.Labels[i] + "色";
                     var item = new ListViewItem(new DirectoryInfo(path).Name) { ToolTipText = label };
                     item.Tag = path;
-                    item.ImageKey = picture || i >= 0 ? record.color : "yellow";
+                    item.ImageKey = picture || colored ? record.color : "yellow";
                     list.Items.Add(item);
                     item.Selected = selected.Contains(path);
                 }

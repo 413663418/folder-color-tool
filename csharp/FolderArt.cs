@@ -17,6 +17,33 @@ namespace FolderHeat
             (int)(a.R + (b.R - a.R) * amount), (int)(a.G + (b.G - a.G) * amount),
             (int)(a.B + (b.B - a.B) * amount));
 
+        internal static byte[] SolidIcon(string name)
+        {
+            var tint = Color.FromArgb(unchecked((int)0xff000000) | Convert.ToInt32(name.Substring(4), 16));
+            using (var image = SolidBitmap(tint, 512)) return PictureIcon.Encode(image);
+        }
+
+        internal static Bitmap SolidBitmap(Color tint, int size)
+        {
+            var canvas = new Bitmap(size, size);
+            try
+            {
+                using (var g = Graphics.FromImage(canvas))
+                using (var back = Back())
+                using (var lip = Front(74, 19))
+                using (var front = Front(86, 10))
+                {
+                    g.ScaleTransform(size / 256f, size / 256f);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    PaintLayer(g, back, tint, Blend(tint, Color.Black, .3f));
+                    PaintLayer(g, lip, Color.White, Color.FromArgb(221, 227, 238));
+                    PaintLayer(g, front, Blend(tint, Color.White, .22f), tint);
+                }
+                return canvas;
+            }
+            catch { canvas.Dispose(); throw; }
+        }
+
         static GraphicsPath Back()
         {
             var p = new GraphicsPath();
@@ -48,6 +75,41 @@ namespace FolderHeat
             return p;
         }
 
+        static GraphicsPath PeekSeam()
+        {
+            var path = new GraphicsPath();
+            path.AddBezier(14, 153, 47, 151, 76, 158, 128, 158);
+            path.AddBezier(128, 158, 180, 158, 209, 151, 242, 153);
+            return path;
+        }
+
+        static void PaintPeekFront(Graphics g, GraphicsPath seam, Color tint)
+        {
+            using (var front = (GraphicsPath)seam.Clone())
+            {
+                front.AddBezier(242, 153, 248, 155, 247, 162, 245, 172);
+                front.AddLine(245, 172, 234, 213);
+                front.AddBezier(234, 213, 232, 222, 226, 229, 215, 229);
+                front.AddLine(215, 229, 41, 229);
+                front.AddBezier(41, 229, 30, 229, 24, 222, 22, 213);
+                front.AddLine(22, 213, 11, 172);
+                front.AddBezier(11, 172, 9, 162, 8, 155, 14, 153);
+                front.CloseFigure();
+
+                var top = Blend(tint, Color.White, .56f);
+                var bottom = Blend(tint, Color.FromArgb(96, 50, 28), .10f);
+                using (var fill = new LinearGradientBrush(front.GetBounds(), top, bottom, 90f))
+                using (var outline = new Pen(Color.FromArgb(98, bottom), 1.5f))
+                using (var rim = new Pen(Color.FromArgb(170, Blend(tint, Color.White, .78f)), 2.5f)
+                    { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.FillPath(fill, front);
+                    g.DrawPath(outline, front);
+                    g.DrawPath(rim, seam);
+                }
+            }
+        }
+
         static void PaintLayer(Graphics g, GraphicsPath path, Color top, Color bottom)
         {
             var area = path.GetBounds();
@@ -64,7 +126,7 @@ namespace FolderHeat
 
         static void DrawSubject(Graphics g, Image image, Rectangle rect, bool cutout, bool sticker)
         {
-            if (!cutout)
+            if (sticker && !cutout)
             {
                 using (var badge = new GraphicsPath())
                 using (var edge = new Pen(Color.White, 4))
@@ -88,26 +150,43 @@ namespace FolderHeat
                     var matrix = new ColorMatrix { Matrix00 = 0, Matrix11 = 0, Matrix22 = 0,
                         Matrix40 = 1, Matrix41 = 1, Matrix42 = 1 };
                     attr.SetColorMatrix(matrix);
-                    for (int i = 0; i < 16; i++)
+                    // Build the white silhouette only once per interactive frame.
+                    bool fast = g.InterpolationMode == InterpolationMode.Bilinear;
+                    using (var mask = fast ? new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppPArgb) : null)
                     {
-                        double a = i * Math.PI / 8;
-                        var shifted = rect;
-                        shifted.Offset((int)Math.Round(4 * Math.Cos(a)), (int)Math.Round(4 * Math.Sin(a)));
-                        g.DrawImage(image, shifted, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attr);
+                        if (fast)
+                        {
+                            using (var mg = Graphics.FromImage(mask))
+                            {
+                                mg.InterpolationMode = InterpolationMode.Bilinear;
+                                mg.DrawImage(image, new Rectangle(Point.Empty, mask.Size), 0, 0,
+                                    image.Width, image.Height, GraphicsUnit.Pixel, attr);
+                            }
+                        }
+                        for (int i = 0; i < 16; i += fast ? 2 : 1)
+                        {
+                            double a = i * Math.PI / 8;
+                            var shifted = rect;
+                            shifted.Offset((int)Math.Round(4 * Math.Cos(a)), (int)Math.Round(4 * Math.Sin(a)));
+                            if (fast) g.DrawImage(mask, shifted);
+                            else g.DrawImage(image, shifted, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attr);
+                        }
                     }
                 }
             }
             g.DrawImage(image, rect);
         }
 
-        public static Bitmap Render(Image image, bool cutout, PictureMode mode, int color, int zoom, int dx, int dy)
+        public static Bitmap Render(Image image, bool cutout, PictureMode mode, Color tint, int zoom, int dx, int dy, int previewSize = 0)
         {
-            var canvas = new Bitmap(512, 512, PixelFormat.Format32bppArgb);
+            bool fast = previewSize > 0;
+            int size = fast ? previewSize : 512;
+            var canvas = new Bitmap(size, size, fast ? PixelFormat.Format32bppPArgb : PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(canvas))
             {
-                g.ScaleTransform(2, 2);
+                g.ScaleTransform(size / 256f, size / 256f);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.InterpolationMode = fast ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 bool peek = mode == PictureMode.Peek, cover = mode == PictureMode.Cover;
                 bool original = mode == PictureMode.Original;
@@ -116,7 +195,7 @@ namespace FolderHeat
                     side / Math.Max(image.Width, image.Height);
                 int w = Math.Max(1, (int)Math.Round(image.Width * fit * zoom / 100));
                 int h = Math.Max(1, (int)Math.Round(image.Height * fit * zoom / 100));
-                if (!cutout && !cover && !original) w = h = (int)(side * zoom / 100);
+                if (!cutout && mode == PictureMode.Sticker) w = h = (int)(side * zoom / 100);
                 int centerY = original ? 128 : peek ? 121 : 158;
                 var rect = new Rectangle(128 + dx - w / 2, centerY + dy - h / 2, w, h);
                 if (original)
@@ -125,23 +204,31 @@ namespace FolderHeat
                     return canvas;
                 }
 
-                var tint = Tint(color);
+
                 var light = Blend(tint, Color.White, .42f);
                 var dark = Blend(tint, Color.FromArgb(80, 36, 10), .28f);
-                using (var back = Back())
-                    PaintLayer(g, back, light, dark);
-
                 if (peek)
                 {
-                    // Only the back and the low front cover enclose the subject.
-                    var state = g.Save();
-                    g.SetClip(new Rectangle(13, 0, 230, 151));
-                    DrawSubject(g, image, rect, cutout, false);
-                    g.Restore(state);
-                    using (var front = Front(151, 14))
-                        PaintLayer(g, front, light, tint);
+                    using (var back = Back())
+                        PaintLayer(g, back, Blend(tint, Color.White, .37f), dark);
+
+                    using (var seam = PeekSeam())
+                    using (var opening = (GraphicsPath)seam.Clone())
+                    {
+                        opening.AddLine(242, 153, 242, 0);
+                        opening.AddLine(242, 0, 14, 0);
+                        opening.CloseFigure();
+                        var state = g.Save();
+                        g.SetClip(opening);
+                        DrawSubject(g, image, rect, cutout, false);
+                        g.Restore(state);
+                        PaintPeekFront(g, seam, tint);
+                    }
                     return canvas;
                 }
+
+                using (var back = Back())
+                    PaintLayer(g, back, light, dark);
 
                 using (var front = Front(86, 10))
                 using (var lip = Front(74, 19))

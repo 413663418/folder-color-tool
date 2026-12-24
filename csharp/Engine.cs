@@ -41,12 +41,29 @@ namespace FolderHeat
         public static readonly string[] Labels = { "红", "橙", "黄", "绿", "蓝", "紫", "粉", "灰" };
         public static readonly int[] Colors = { 0xe5484d, 0xf76b15, 0xf5d90a, 0x30a46c, 0x3e63dd, 0x8e4ec6, 0xd6409f, 0x6b7280 };
 
+        public static bool Custom(string name) => name != null && name.Length == 10 &&
+            name.StartsWith("rgb-", StringComparison.Ordinal) && name.Skip(4).All(Uri.IsHexDigit);
+        public static bool IsColor(string name) => Names.Contains(name) || Custom(name);
+
         public static string IconFile(string name, string directory = null)
         {
-            if (!Names.Contains(name)) throw new ArgumentException("不支持的颜色：" + name);
+            if (!IsColor(name)) throw new ArgumentException("不支持的颜色：" + name);
             directory = directory ?? Paths.Icons;
             Directory.CreateDirectory(directory);
             string file = Path.Combine(directory, name + ".ico");
+            if (Custom(name))
+            {
+                if (File.Exists(file)) return file;
+                string temp = file + "." + Guid.NewGuid().ToString("N");
+                try
+                {
+                    File.WriteAllBytes(temp, FolderArt.SolidIcon(name));
+                    try { File.Move(temp, file); }
+                    catch (IOException) when (File.Exists(file)) { }
+                }
+                finally { File.Delete(temp); }
+                return file;
+            }
             if (!File.Exists(file))
             {
                 using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream(name + ".ico"))

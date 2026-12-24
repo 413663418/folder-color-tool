@@ -3,12 +3,15 @@
     <TargetFramework>net48</TargetFramework>
     <OutputType>WinExe</OutputType>
     <AssemblyName>FolderHeat.CSharp</AssemblyName>
-    <Version>1.8.1</Version>
+    <Version>1.8.7</Version>
     <ApplicationIcon>assets/app.ico</ApplicationIcon>
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>
-    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <Prefer32Bit>false</Prefer32Bit>
     <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <CutoutAssets>$(MSBuildProjectDirectory)/../artifacts/CutoutBuild/downloads</CutoutAssets>
+    <CutoutModel>$(CutoutAssets)/u2netp.onnx</CutoutModel>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms"/>
@@ -17,6 +20,21 @@
     <Reference Include="Microsoft.CSharp"/>
     <Reference Include="System.IO.Compression"/>
     <Reference Include="Microsoft.VisualBasic"/>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4"
+                      GeneratePathProperty="true" ExcludeAssets="build;buildTransitive;native" />
+    <EmbeddedResource Include="$(CutoutModel)" LogicalName="u2netp.onnx" Condition="Exists('$(CutoutModel)')" />
+    <None Include="$(PkgMicrosoft_ML_OnnxRuntime)/runtimes/win-x64/native/*.dll"
+          Link="cutout/win-x64/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          Condition="'$(PkgMicrosoft_ML_OnnxRuntime)' != ''" />
+    <None Include="$(PkgMicrosoft_ML_OnnxRuntime)/runtimes/win-arm64/native/*.dll"
+          Link="cutout/win-arm64/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          Condition="'$(PkgMicrosoft_ML_OnnxRuntime)' != ''" />
+    <None Include="$(PkgMicrosoft_ML_OnnxRuntime)/LICENSE" Link="cutout/ONNXRuntime-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_ML_OnnxRuntime)' != ''" />
+    <None Include="$(PkgMicrosoft_ML_OnnxRuntime)/ThirdPartyNotices.txt" Link="cutout/ONNXRuntime-ThirdPartyNotices.txt"
+          CopyToOutputDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_ML_OnnxRuntime)' != ''" />
+    <None Include="$(CutoutAssets)/U2Net-LICENSE.txt" Link="cutout/U2Net-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(CutoutAssets)/U2Net-LICENSE.txt')" />
     <EmbeddedResource Include="assets/*.ico" Exclude="assets/app.ico">
       <LogicalName>%(Filename).ico</LogicalName>
     </EmbeddedResource>

@@ -35,6 +35,10 @@ namespace FolderHeat
                     case "--export" when list.Count == 2: DataFiles.Export(list[1]); return 0;
                     case "--import" when list.Count == 2: DataFiles.Import(list[1]); return 0;
                     case "--quick-color" when list.Count == 3: Engine.Change(new[] { list[2] }, list[1]); return 0;
+                    case "--custom-color" when list.Count == 2:
+                        var color = AppForm.PickCustom(null);
+                        if (color != null) Engine.Change(new[] { list[1] }, color);
+                        return 0;
                     case "--pick-image" when list.Count == 2:
                         var file = PictureIcon.Pick();
                         if (file != null) Engine.Change(new[] { list[1] }, null, picture: file);
@@ -55,7 +59,7 @@ namespace FolderHeat
                             if (picker.ShowDialog() == DialogResult.OK) Engine.Change(new[] { list[1] }, picker.Choice, picture: picker.Picture);
                         return 0;
                     default:
-                        Notice.Info(null, "可选参数：--data 文件  --icons 目录\n--export 备份.zip  /  --import 备份.zip\n--quick-color 颜色 文件夹\n--pick-image 文件夹\n--quick-image 图片 文件夹\n--quick-clear 文件夹\n--pick-color 文件夹\n--clear-all  /  --repair-icons\n--register-menu  /  --unregister-menu\n--system-menu install|remove", Title);
+                        Notice.Info(null, "可选参数：--data 文件  --icons 目录\n--export 备份.zip  /  --import 备份.zip\n--custom-color 文件夹\n--quick-color 颜色 文件夹\n--pick-image 文件夹\n--quick-image 图片 文件夹\n--quick-clear 文件夹\n--pick-color 文件夹\n--clear-all  /  --repair-icons\n--register-menu  /  --unregister-menu\n--system-menu install|remove", Title);
                         return list[0] == "--help" ? 0 : 2;
                 }
             }

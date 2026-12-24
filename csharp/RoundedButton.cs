@@ -12,6 +12,7 @@ namespace FolderHeat
     {
         internal static readonly Color Accent = Color.FromArgb(50, 102, 220);
         internal ButtonMark Mark;
+        internal bool Secondary;
         bool over, pressed;
 
         public RoundedButton()
@@ -63,15 +64,18 @@ namespace FolderHeat
             if (Width <= width || Height <= width) return;
             bool white = BackColor.ToArgb() == Color.White.ToArgb();
             bool focus = Focused && ShowFocusCues;
-            Color ink = Enabled ? ForeColor : SystemColors.GrayText;
-            var fill = !Enabled ? Color.FromArgb(240, 243, 248) : !over ? BackColor :
+            Color ink = !Enabled ? SystemColors.GrayText : Secondary ? Color.FromArgb(28, 65, 132) : ForeColor;
+            var fill = !Enabled ? Color.FromArgb(240, 243, 248) :
+                Secondary ? (pressed ? Color.FromArgb(190, 213, 255) :
+                    over ? Color.FromArgb(208, 226, 255) : Color.FromArgb(226, 237, 255)) :
+                !over ? BackColor :
                 white ? (pressed ? Color.FromArgb(223, 233, 253) : Color.FromArgb(241, 246, 255))
                 : ControlPaint.Dark(BackColor, pressed ? .22f : .06f);
             using (var path = Outline(ClientRectangle, scale))
             {
                 using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
-                if (white || focus)
-                    using (var pen = new Pen(focus || over ? Accent : FlatAppearance.BorderColor, width))
+                if (Secondary || white || focus)
+                    using (var pen = new Pen(focus || over ? Accent : Secondary ? Color.FromArgb(144, 175, 226) : FlatAppearance.BorderColor, width))
                         g.DrawPath(pen, path);
                 if (focus)
                 {

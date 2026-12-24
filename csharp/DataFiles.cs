@@ -159,7 +159,7 @@ namespace FolderHeat
             {
                 var b = pair.Value;
                 if (!IgnoreCase.Equals(pair.Key, Paths.Key(b.display_path)) ||
-                    !(Palette.Names.Contains(b.color) || PictureIcon.IsPicture(b.color)))
+                    !(Palette.IsColor(b.color) || PictureIcon.IsPicture(b.color)))
                     throw new InvalidDataException("备份路径或图标编号无效。");
                 if (b.ini_existed) Convert.FromBase64String(b.ini_content);
             }
@@ -201,7 +201,7 @@ namespace FolderHeat
 
         static bool Matches(Backup b)
         {
-            if (!Directory.Exists(b.display_path) || (!Palette.Names.Contains(b.color) && !PictureIcon.IsPicture(b.color))) return false;
+            if (!Directory.Exists(b.display_path) || (!Palette.IsColor(b.color) && !PictureIcon.IsPicture(b.color))) return false;
             var value = Shell.Resource(b.display_path);
             if (!value.EndsWith(",0", StringComparison.Ordinal)) return false;
             var file = value.Substring(0, value.Length - 2).Trim('"');

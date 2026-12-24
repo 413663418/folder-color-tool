@@ -1,15 +1,20 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace FolderHeat
 {
     internal sealed class PictureEditor : AppForm, IMessageFilter
     {
-        readonly Image source;
-        readonly Bitmap sample;
-        readonly bool cutout;
+        Image source;
+        bool ownsSource;
+        readonly Timer refine = new Timer { Interval = 120 };
+        readonly RoundedButton replace;
+        Bitmap sample;
+        bool cutout;
         readonly PictureBox preview = new PictureBox { BackColor = Color.White, Cursor = Cursors.SizeAll,
             SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "图标预览，可拖动图片" };
         readonly PictureBox[] small = new PictureBox[3];
@@ -18,11 +23,17 @@ namespace FolderHeat
         readonly Label[] numbers = new Label[3];
         readonly Label hint, tintTitle, zoomValue;
         readonly Panel fine = new Panel { Visible = false };
-        readonly RoundedButton toggle;
+        readonly RoundedButton toggle, cutoutButton, apply;
         readonly Color accent = RoundedButton.Accent;
         PictureMode mode;
         int tint = 2;
+        Color customTint;
+        readonly ColorDot custom = new ColorDot(-1);
+        Color CurrentTint => tint < 0 ? customTint : FolderArt.Tint(tint);
         bool updating;
+        bool cutting, useCutout;
+        Bitmap cutoutSample;
+        string cutoutError;
         Point start, offset;
         public byte[] Result { get; private set; }
 
@@ -36,13 +47,8 @@ namespace FolderHeat
 
         public PictureEditor(Image image)
         {
-            source = image;
-            sample = new Bitmap(source, Fit(640));
-            // Avoid treating interpolation at the outer edge of a JPEG as transparency.
-            for (int y = 2; y < sample.Height - 2 && !cutout; y += 5)
-                for (int x = 2; x < sample.Width - 2; x += 5)
-                    if (sample.GetPixel(x, y).A < 32) { cutout = true; break; }
-
+            SetImage(image, false);
+            refine.Tick += (s, e) => RenderPreview();
             Text = "编辑文件夹图标";
             ClientSize = new Size(740, 406);
             BackColor = Color.White;
@@ -102,7 +108,7 @@ namespace FolderHeat
             {
                 int index = i;
                 var b = new ColorDot(i);
-                b.SetBounds(320 + i * 50, 156, 42, 42);
+                b.SetBounds(320 + i * 44, 156, 42, 42);
                 b.Click += (s, e) =>
                 {
                     tint = index;
@@ -113,8 +119,14 @@ namespace FolderHeat
                 Controls.Add(b);
             }
 
+            custom.SetBounds(320 + colors.Length * 44, 156, 42, 42);
+            custom.Click += (s, e) => Run(ChooseTint);
+            Controls.Add(custom);
+
             toggle = ButtonAt(this, "精细调整", 320, 218, 110, ToggleFine);
             toggle.Mark = ButtonMark.Down;
+            cutoutButton = ButtonAt(this, "一键抠图", 438, 218, 118, ToggleCutout);
+            cutoutButton.ForeColor = accent;
             var reset = ButtonAt(this, "重置位置和大小", 564, 218, 152, () => SetTransform(100, 0, 0));
             reset.ForeColor = accent;
             fine.SetBounds(320, 256, 396, 123);
@@ -133,12 +145,16 @@ namespace FolderHeat
                 numbers[i] = Caption("", 331, y, 60, 32);
                 fine.Controls.Add(numbers[i]);
                 numbers[i].TextAlign = ContentAlignment.MiddleRight;
-                slider.ValueChanged += (s, e) => { if (!updating) RenderPreview(); };
+                slider.ValueChanged += (s, e) => { if (!updating) RenderPreview(true); };
             }
 
+            replace = ButtonAt(this, "更换图片…", 320, 330, 110, ChangeImage, 40);
+            replace.Secondary = true;
+            replace.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             CancelButton = ButtonAt(this, "取消", 504, 330, 92, () => DialogResult = DialogResult.Cancel, 40);
-            var apply = ButtonAt(this, "应用", 606, 330, 110, () =>
+            apply = ButtonAt(this, "应用", 606, 330, 110, () =>
             {
+                if (refine.Enabled) RenderPreview();
                 Result = PictureIcon.Encode(IsPlain ? source : preview.Image);
                 DialogResult = DialogResult.OK;
             }, 40);
@@ -149,6 +165,122 @@ namespace FolderHeat
             AcceptButton = apply;
             UpdateButtons();
             RenderPreview();
+        }
+
+        void SetImage(Image image, bool owned)
+        {
+            var next = new Bitmap(image, Fit(image, 640));
+            if (ownsSource) source.Dispose();
+            source = image;
+            ownsSource = owned;
+            sample?.Dispose();
+            cutoutSample?.Dispose();
+            cutoutSample = null;
+            cutoutError = null;
+            useCutout = cutout = false;
+            sample = next;
+            // Avoid treating interpolation at the outer edge of a JPEG as transparency.
+            for (int y = 2; y < sample.Height - 2 && !cutout; y += 5)
+                for (int x = 2; x < sample.Width - 2; x += 5)
+                    if (sample.GetPixel(x, y).A < 32) { cutout = true; break; }
+
+        }
+
+        void ChangeImage()
+        {
+            var image = PictureIcon.ChooseImage(this);
+            if (image == null) return;
+            ReplaceImage(image);
+        }
+
+        void ReplaceImage(Bitmap image)
+        {
+            try { SetImage(image, true); }
+            catch { image.Dispose(); throw; }
+            UpdateButtons();
+            RenderPreview();
+        }
+
+        Bitmap PreviewTint(Color color)
+        {
+            tint = -1;
+            customTint = color;
+            UpdateButtons();
+            RenderPreview();
+            return new Bitmap(preview.Image, 160, 160);
+        }
+
+        void ChooseTint()
+        {
+            int previous = tint;
+            Color saved = customTint;
+            bool accepted = false;
+            try
+            {
+                using (var picker = new LivePalette(CurrentTint, null, PreviewTint))
+                {
+                    picker.StartPosition = FormStartPosition.Manual;
+                    picker.Shown += (sender, args) =>
+                    {
+                        var area = Screen.FromControl(this).WorkingArea;
+                        int x = preview.PointToScreen(new Point(preview.Width, 0)).X + 8;
+                        picker.Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - picker.Width)),
+                            Math.Max(area.Top, Math.Min(Top, area.Bottom - picker.Height)));
+                    };
+                    accepted = picker.ShowDialog(this) == DialogResult.OK;
+                }
+            }
+            finally
+            {
+                if (!accepted)
+                {
+                    tint = previous;
+                    customTint = saved;
+                    UpdateButtons();
+                    RenderPreview();
+                }
+            }
+        }
+
+        async void ToggleCutout()
+        {
+            if (cutting) return;
+            cutoutError = null;
+            if (cutoutSample != null)
+            {
+                useCutout = !useCutout;
+                UpdateButtons();
+                RenderPreview();
+                return;
+            }
+
+            cutting = true;
+            UpdateButtons();
+            try
+            {
+                using (var input = new Bitmap(sample))
+                {
+                    var result = await Task.Run(() => PictureCutout.RemoveBackground(input));
+                    if (IsDisposed || Disposing || DialogResult == DialogResult.Cancel)
+                    {
+                        result.Dispose();
+                        return;
+                    }
+                    cutoutSample = result;
+                    useCutout = true;
+                    RenderPreview();
+                }
+            }
+            catch (Exception e)
+            {
+                cutoutError = e is IOException || e is InvalidDataException || e is PlatformNotSupportedException
+                    ? e.Message : "抠图失败，已保留当前预览。可以换一张照片重试。";
+            }
+            finally
+            {
+                cutting = false;
+                if (!IsDisposed && !Disposing) UpdateButtons();
+            }
         }
 
         void ToggleFine()
@@ -173,11 +305,11 @@ namespace FolderHeat
             if (m.Msg != 0x020A || !Visible || !ContainsFocus) return false;
             var point = new Point((short)m.LParam.ToInt32(), (short)(m.LParam.ToInt32() >> 16));
             if (!preview.ClientRectangle.Contains(preview.PointToClient(point))) return false;
-            AdjustZoom((short)(m.WParam.ToInt64() >> 16));
+            AdjustZoom((short)(m.WParam.ToInt64() >> 16), preview.PointToClient(point));
             return true;
         }
 
-        Size Fit(int side)
+        static Size Fit(Image source, int side)
         {
             float ratio = Math.Min(1, (float)side / Math.Max(source.Width, source.Height));
             return new Size(Math.Max(1, (int)Math.Round(source.Width * ratio)),
@@ -200,18 +332,36 @@ namespace FolderHeat
                 colors[i].Enabled = mode != PictureMode.Original;
                 colors[i].Text = colors[i].Enabled && i == tint ? "✓" : "";
             }
-            tintTitle.Text = mode == PictureMode.Original ? "原图不使用文件夹颜色" : "文件夹颜色  ·  " + Palette.Labels[tint];
+            custom.Enabled = mode != PictureMode.Original && !cutting;
+            custom.Text = custom.Enabled && tint < 0 ? "✓" : "";
+            tintTitle.Text = mode == PictureMode.Original ? "原图不使用文件夹颜色" :
+                "文件夹颜色  ·  " + (tint < 0 ? "#" + (customTint.ToArgb() & 0xffffff).ToString("X6") : Palette.Labels[tint]);
+            cutoutButton.Visible = mode == PictureMode.Peek && !cutout;
+            cutoutButton.Enabled = !cutting;
+            cutoutButton.Text = cutting ? "抠图中…" : useCutout ? "撤销抠图" : "一键抠图";
+            replace.Enabled = !cutting;
+            apply.Enabled = !cutting;
             hint.Text = new[] {
-                cutout ? "主体从前盖后方探出，可向上拖动露出更多。" : "照片以圆形露出，透明 PNG 可保留主体轮廓。",
+                cutting ? "正在本机识别主体…" : cutoutError ??
+                    (cutout || useCutout ? "主体从前盖后方探出，可向上拖动露出更多。" : "点「一键抠图」，去掉背景并保留主体轮廓。"),
                 cutout ? "沿透明轮廓添加白边，贴在文件夹正面。" : "照片裁成圆形贴纸，透明 PNG 可保留主体轮廓。",
                 "图片铺在前盖上，拖动选择画面范围。",
                 "保留图片本身，重置后等比居中显示。"
             }[(int)mode];
         }
 
-        void AdjustZoom(int delta) => SetTransform(sliders[0].Value + Math.Sign(delta) * 5,
-            sliders[1].Value, sliders[2].Value);
-
+        void AdjustZoom(int delta, Point cursor)
+        {
+            var scale = sliders[0];
+            int steps = Math.Sign(delta) * Math.Max(1, Math.Abs(delta) / 120);
+            int zoom = Math.Max(scale.Minimum, Math.Min(scale.Maximum, scale.Value + steps * 5));
+            double ratio = (double)zoom / scale.Value;
+            int centerY = mode == PictureMode.Original ? 128 : mode == PictureMode.Peek ? 121 : 158;
+            double x = cursor.X * 256.0 / preview.Width - 128;
+            double y = cursor.Y * 256.0 / preview.Height - centerY;
+            SetTransform(zoom, (int)Math.Round(x + (sliders[1].Value - x) * ratio),
+                (int)Math.Round(y + (sliders[2].Value - y) * ratio));
+        }
         void SetTransform(int zoom, int x, int y)
         {
             int[] values = { zoom, x, y };
@@ -225,17 +375,27 @@ namespace FolderHeat
                 s.Value = value;
             }
             updating = false;
-            if (changed) RenderPreview();
+            if (changed) RenderPreview(true);
         }
 
-        void RenderPreview()
+        void RenderPreview(bool fast = false)
         {
             for (int i = 0; i < sliders.Length; i++)
                 numbers[i].Text = sliders[i].Value + (i == 0 ? "%" : "");
             zoomValue.Text = "缩放  " + numbers[0].Text;
-            var frame = FolderArt.Render(sample, cutout, mode, tint, sliders[0].Value, sliders[1].Value, sliders[2].Value);
+            bool segmented = mode == PictureMode.Peek && useCutout;
+            refine.Stop();
+            var frame = FolderArt.Render(segmented ? cutoutSample : sample, cutout || segmented,
+                mode, CurrentTint, sliders[0].Value, sliders[1].Value, sliders[2].Value, fast ? preview.Width : 0);
             var old = preview.Image;
             preview.Image = frame;
+            if (fast)
+            {
+                old?.Dispose();
+                preview.Update();
+                refine.Start();
+                return;
+            }
             foreach (var box in small)
             {
                 var thumb = new Bitmap(box.Width, box.Height);
@@ -256,8 +416,11 @@ namespace FolderHeat
         {
             if (disposing)
             {
+                refine.Dispose();
+                if (ownsSource) source.Dispose();
                 Application.RemoveMessageFilter(this);
                 sample?.Dispose();
+                cutoutSample?.Dispose();
                 preview.Image?.Dispose();
                 foreach (var box in small) box?.Image?.Dispose();
             }

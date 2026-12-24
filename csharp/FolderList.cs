@@ -11,10 +11,11 @@ namespace FolderHeat
     internal sealed class ColorDot : Button
     {
         public Color Ink;
+        readonly bool rainbow;
         public ColorDot(int index)
         {
-            Ink = FolderArt.Tint(index);
-            AccessibleName = Palette.Labels[index] + "色";
+            rainbow = index < 0; Ink = rainbow ? RoundedButton.Accent : FolderArt.Tint(index);
+            AccessibleName = rainbow ? "自定义颜色" : Palette.Labels[index] + "色";
             Cursor = Cursors.Hand;
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
@@ -27,7 +28,31 @@ namespace FolderHeat
             g.Clear(Parent.BackColor);
             int d = Math.Min(Width, Height) * 7 / 10;
             var rect = new Rectangle((Width - d) / 2, (Height - d) / 2, d, d);
-            using (var fill = new SolidBrush(Enabled ? Ink : Color.LightGray)) g.FillEllipse(fill, rect);
+            if (rainbow && Enabled)
+            {
+                var points = new PointF[12];
+                for (int i = 0; i < points.Length; i++)
+                {
+                    double angle = i * Math.PI / 6;
+                    points[i] = new PointF(rect.Left + d * (.5f + .55f * (float)Math.Cos(angle)),
+                        rect.Top + d * (.5f + .55f * (float)Math.Sin(angle)));
+                }
+                using (var brush = new PathGradientBrush(points))
+                {
+                    brush.CenterColor = Color.FromArgb(100,80,180);
+                    brush.SurroundColors = new[] { Color.OrangeRed, Color.Orange, Color.Gold, Color.YellowGreen,
+                        Color.LimeGreen, Color.MediumTurquoise, Color.DeepSkyBlue, Color.RoyalBlue, Color.Blue,
+                        Color.BlueViolet, Color.Magenta, Color.DeepPink };
+                    g.FillEllipse(brush, rect);
+                }
+                float x = rect.Left + d/2f, y = rect.Top + d/2f, arm = d*.21f;
+                using (var p = new Pen(Color.White, d*.09f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawLine(p,x-arm,y,x+arm,y);
+                    g.DrawLine(p,x,y-arm,x,y+arm);
+                }
+            }
+            else using (var fill = new SolidBrush(Enabled ? Ink : Color.LightGray)) g.FillEllipse(fill, rect);
             if (Text != "" || Focused || ClientRectangle.Contains(PointToClient(MousePosition)))
             {
                 rect.Inflate(3, 3);
@@ -43,6 +68,14 @@ namespace FolderHeat
         readonly ImageList spacer = new ImageList();
         readonly Font title;
         int hot = -1;
+        Image preview;
+        string previewCode;
+        internal void Preview(Image image, string code)
+        {
+            preview = image;
+            previewCode = code;
+            Invalidate();
+        }
         int U(int n) => (int)Math.Round(n * DeviceDpi / 96.0);
         public string EmptyText = "拖入文件夹，或点击上方「添加文件夹」";
         public FolderList()
@@ -127,6 +160,7 @@ namespace FolderHeat
             {
                 using (var input = PictureIcon.IsPicture(key)
                     ? File.OpenRead(PictureIcon.Resolve(key))
+                    : Palette.Custom(key) ? (Stream)new MemoryStream(FolderArt.SolidIcon(key))
                     : Assembly.GetExecutingAssembly().GetManifestResourceStream(key + ".ico"))
                 using (var reader = new BinaryReader(input))
                 {
@@ -162,8 +196,12 @@ namespace FolderHeat
             int mid = r.Top + r.Height / 2;
             bool selected = e.Item.Selected, hover = hot == e.ItemIndex;
             Color muted = Color.FromArgb(100, 116, 139);
-            using (var brush = new SolidBrush(selected ? Color.FromArgb(233, 241, 255) :
-                hover ? Color.FromArgb(246, 248, 252) : BackColor)) g.FillRectangle(brush, r);
+            var stripe = e.ItemIndex % 2 == 0 ? BackColor : Color.FromArgb(243, 246, 251);
+            using (var brush = new SolidBrush(selected ? Color.FromArgb(221, 234, 255) :
+                hover ? Color.FromArgb(232, 241, 255) : stripe)) g.FillRectangle(brush, r);
+            if (selected)
+                using (var marker = new SolidBrush(RoundedButton.Accent))
+                    g.FillRectangle(marker, r.Left, r.Top + U(7), U(3), r.Height - U(14));
             var box = new Rectangle(U(13), mid - U(8), U(16), U(16));
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (selected)
@@ -173,15 +211,15 @@ namespace FolderHeat
                     new Point(U(16), mid), new Point(U(20), mid + U(4)), new Point(U(26), mid - U(4)) });
             }
             else using (var pen = new Pen(Color.FromArgb(171, 185, 204))) g.DrawRectangle(pen, box);
-            var icon = IconFor(e.Item.ImageKey);
-            if (icon != null) g.DrawImageUnscaled(icon, U(43), mid - U(21));
+            bool live = selected && preview != null; var icon = live ? null : IconFor(e.Item.ImageKey);
+            if (live) g.DrawImage(preview, U(43), mid - U(21), U(42), U(42)); else if (icon != null) g.DrawImageUnscaled(icon, U(43), mid - U(21));
             int x = U(99), width = Math.Max(1, r.Width - x - U(192));
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(g, e.Item.Text, title, new Rectangle(x, mid - U(24), width, U(25)),
                 ForeColor, flags | TextFormatFlags.EndEllipsis);
             TextRenderer.DrawText(g, (string)e.Item.Tag, Font, new Rectangle(x, mid, width, U(23)),
                 muted, flags | TextFormatFlags.PathEllipsis);
-            TextRenderer.DrawText(g, e.Item.ToolTipText, Font, new Rectangle(r.Right - U(188), mid - U(13), U(108), U(26)),
+            TextRenderer.DrawText(g, live ? previewCode : e.Item.ToolTipText, Font, new Rectangle(r.Right - U(188), mid - U(13), U(108), U(26)),
                 muted, flags | TextFormatFlags.Right);
             if (hover || selected)
             {

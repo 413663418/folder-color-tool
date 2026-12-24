@@ -72,13 +72,16 @@ try {
     $filter.SelectedIndex=2
     if($list.Items.Count -ne 1 -or !$list.Items[0].ImageKey.StartsWith('img-')){throw 'picture'}
     $filter.SelectedIndex=0
-    Test-MenuAction '--quick-color purple' $folders[3]
+    Test-MenuAction '--quick-color rgb-16B8A4' $folders[3]
     Start-Sleep -Milliseconds 820
     [Windows.Forms.Application]::DoEvents()
-    if($list.Items[3].ImageKey -ne 'purple'){throw 'live sync'}
+    if($list.Items[3].ImageKey -ne 'rgb-16B8A4'){throw 'live sync'}
     $form.Size=$form.MinimumSize
     $list.Items[2].Selected=$true
     Save-View 'minimum.png'
+    $custom=$actions.Controls|Where-Object AccessibleName -eq '自定义颜色'
+    if(!$custom -or ($actions.Controls|Where-Object {$_ -ne $custom -and $_.Bounds.IntersectsWith($custom.Bounds)})){throw 'palette layout'}
+    if($list.Items[3].ToolTipText -ne '#16B8A4' -or !(Test-Path (Join-Path $icons 'rgb-16B8A4.ico'))){throw 'custom color'}
     "list=$($list.Size) client=$($list.ClientSize) column=$($list.Columns[0].Width) row=$($list.Items[0].Bounds)"
     ($actions.Controls|Where-Object Text -eq '还原所选').PerformClick()
     if(Test-Path -LiteralPath (Join-Path $folders[2] desktop.ini)){throw 'restore'}

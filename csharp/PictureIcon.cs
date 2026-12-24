@@ -14,7 +14,7 @@ namespace FolderHeat
         static readonly int[] Sizes = { 16, 24, 32, 48, 64, 96, 128, 256 };
         internal static string DirectoryPath => Path.Combine(Path.GetDirectoryName(Paths.Data), "pictures");
 
-        public static byte[] Pick(IWin32Window owner = null)
+        internal static Bitmap ChooseImage(IWin32Window owner)
         {
             using (var dialog = new OpenFileDialog
             {
@@ -24,7 +24,15 @@ namespace FolderHeat
             })
             {
                 if (dialog.ShowDialog(owner) != DialogResult.OK) return null;
-                using (var image = Load(dialog.FileName))
+                return Load(dialog.FileName);
+            }
+        }
+
+        public static byte[] Pick(IWin32Window owner = null)
+        {
+            using (var image = ChooseImage(owner))
+            {
+                if (image == null) return null;
                 using (var editor = new PictureEditor(image))
                     return editor.ShowDialog(owner) == DialogResult.OK ? editor.Result : null;
             }

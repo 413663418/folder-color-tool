@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
@@ -16,6 +17,14 @@ namespace FolderHeat
         static readonly string DirectoryName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FolderHeatSharp");
         internal static readonly string Installed = Path.Combine(DirectoryName, "FolderHeat.CSharp.exe");
         static readonly string Link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "文件夹配色 (FolderHeat).lnk");
+        static readonly string[] RuntimeFiles =
+        {
+            "FolderHeat.CSharp.exe.config", "Microsoft.ML.OnnxRuntime.dll", "System.Buffers.dll",
+            "System.Memory.dll", "System.Numerics.Vectors.dll", "System.Runtime.CompilerServices.Unsafe.dll",
+            @"cutout\U2Net-LICENSE.txt", @"cutout\ONNXRuntime-LICENSE.txt", @"cutout\ONNXRuntime-ThirdPartyNotices.txt",
+            @"cutout\win-x64\onnxruntime.dll", @"cutout\win-x64\onnxruntime_providers_shared.dll",
+            @"cutout\win-arm64\onnxruntime.dll", @"cutout\win-arm64\onnxruntime_providers_shared.dll",
+        };
 
         static string PreviousLink => Path.Combine(Paths.Home, "python-sendto.lnk");
 
@@ -70,21 +79,26 @@ namespace FolderHeat
                 key.SetValue("Position", "Top");
                 key.SetValue("Icon", exe + ",0");
                 key.SetValue("SubCommands", "");
-                for (int i = 0; i <= Palette.Names.Length + 1; i++)
+                for (int i = 0; i <= Palette.Names.Length + 2; i++)
                 {
                     bool clear = i == Palette.Names.Length;
-                    bool picture = i > Palette.Names.Length;
-                    string name = picture ? "picture" : clear ? "clear" : Palette.Names[i];
-                    string action = picture ? "--pick-image" : clear ? "--quick-clear" : "--quick-color " + name;
-                    using (var item = key.CreateSubKey(@"shell\" + i.ToString("00") + "_" + name))
+                    bool picture = i == Palette.Names.Length + 1;
+                    bool custom = i == Palette.Names.Length + 2;
+                    string name = custom ? "custom" : picture ? "picture" : clear ? "clear" : Palette.Names[i];
+                    string action = custom ? "--custom-color" : picture ? "--pick-image" : clear ? "--quick-clear" : "--quick-color " + name;
+                    // Sort before 00_red even on shells that ignore Position.
+                    string verb = clear ? "00_clear" : i.ToString("00") + "_" + name;
+                    using (var item = key.CreateSubKey(@"shell\" + verb))
                     {
-                        item.SetValue("MUIVerb", picture ? "选择图片…" : clear ? "还原图标" : Palette.Labels[i] + "色");
+                        item.SetValue("MUIVerb", custom ? "自定义颜色…" : picture ? "选择图片…" : clear ? "还原图标" : Palette.Labels[i] + "色");
                         item.SetValue("MultiSelectModel", "Single");
-                        if (!clear && !picture) item.SetValue("Icon", Palette.IconFile(name, system ? DirectoryName : null));
+                        if (clear) item.SetValue("Position", "Top");
+                        if (!custom && !clear && !picture) item.SetValue("Icon", Palette.IconFile(name, system ? DirectoryName : null));
                         using (var command = item.CreateSubKey("command"))
                             command.SetValue("", Quote(exe) + (system ? " --system-action " : " ") + action + " \"%1\"");
                     }
                 }
+                key.DeleteSubKeyTree(@"shell\08_clear", false);
             }
         }
 
@@ -141,12 +155,60 @@ namespace FolderHeat
             root.DeleteSubKeyTree(Saved, false);
         }
 
+        static void CheckInstallPath(string path)
+        {
+            if ((File.Exists(path) || Directory.Exists(path)) &&
+                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("安装路径不能是链接。");
+        }
+
+        static void InstallFiles(string source, string destination)
+        {
+            var names = RuntimeFiles.Concat(new[] { Path.GetFileName(Installed) }).ToArray();
+            foreach (var name in names)
+                if (!File.Exists(Path.Combine(source, name)))
+                    throw new IOException("安装文件不完整，请先完整解压新版 ZIP。");
+
+            foreach (var name in names)
+            {
+                string from = Path.Combine(source, name);
+                string to = Path.Combine(destination, name);
+                string directory = Path.GetDirectoryName(to);
+                for (var parent = directory; parent != destination; parent = Path.GetDirectoryName(parent))
+                    CheckInstallPath(parent);
+                CheckInstallPath(to);
+                var bytes = File.ReadAllBytes(from);
+                if (File.Exists(to) && File.ReadAllBytes(to).SequenceEqual(bytes)) continue;
+                Directory.CreateDirectory(directory);
+                string temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    File.WriteAllBytes(temp, bytes);
+                    if (File.Exists(to)) File.Replace(temp, to, null);
+                    else File.Move(temp, to);
+                }
+                finally { File.Delete(temp); }
+            }
+        }
+
+        static void RemoveRuntimeFiles(string destination)
+        {
+            var directories = new[] { @"cutout\win-x64", @"cutout\win-arm64", "cutout" };
+            foreach (var name in directories) CheckInstallPath(Path.Combine(destination, name));
+            foreach (var name in RuntimeFiles) File.Delete(Path.Combine(destination, name));
+            foreach (var name in directories)
+            {
+                string directory = Path.Combine(destination, name);
+                if (Directory.Exists(directory) && Directory.GetFileSystemEntries(directory).Length == 0)
+                    Directory.Delete(directory);
+            }
+        }
+
         public static void SystemMenu(bool install)
         {
             using (var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
             {
-                if (Directory.Exists(DirectoryName) && (File.GetAttributes(DirectoryName) & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("安装目录不能是链接。");
+                CheckInstallPath(DirectoryName);
                 bool ours;
                 using (var current = root.OpenSubKey(Machine))
                     ours = current?.GetValue(Marker) != null;
@@ -154,12 +216,7 @@ namespace FolderHeat
                 {
                     Directory.CreateDirectory(DirectoryName);
                     if (!Paths.Exe.Equals(Installed, StringComparison.OrdinalIgnoreCase))
-                    {
-                        string temp = Path.Combine(DirectoryName, Guid.NewGuid().ToString("N") + ".exe");
-                        File.Copy(Paths.Exe, temp);
-                        if (File.Exists(Installed)) File.Replace(temp, Installed, null);
-                        else File.Move(temp, Installed);
-                    }
+                        InstallFiles(Path.GetDirectoryName(Paths.Exe), DirectoryName);
                     if (!ours)
                     {
                         using (var old = root.OpenSubKey(Machine))
@@ -175,7 +232,11 @@ namespace FolderHeat
                 {
                     RestorePrevious(root);
                     foreach (var name in Palette.Names) File.Delete(Path.Combine(DirectoryName, name + ".ico"));
-                    if (!Paths.Exe.Equals(Installed, StringComparison.OrdinalIgnoreCase)) File.Delete(Installed);
+                    if (!Paths.Exe.Equals(Installed, StringComparison.OrdinalIgnoreCase))
+                    {
+                        RemoveRuntimeFiles(DirectoryName);
+                        File.Delete(Installed);
+                    }
                     if (Directory.Exists(DirectoryName) && Directory.GetFileSystemEntries(DirectoryName).Length == 0)
                         Directory.Delete(DirectoryName);
                 }
